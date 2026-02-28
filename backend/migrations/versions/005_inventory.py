@@ -3,6 +3,14 @@
 Revision ID: 005
 Revises: 004
 Create Date: 2026-02-28
+
+Stock flow types
+----------------
+INBOUND  (adds stock) : PURCHASE, INITIAL, SALE_REFUND
+OUTBOUND (deducts)    : SALE, DISPOSAL, SUPPLIER_RETURN
+SIGNED   (± manual)   : ADJUSTMENT
+
+reference_type column : "RECEIPT" | "PURCHASE_ORDER" | NULL
 """
 
 from typing import Sequence, Union
@@ -16,9 +24,15 @@ down_revision: Union[str, None] = "004"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
-# PostgreSQL ENUM type
+# PostgreSQL native ENUM
 adjustment_type_enum = postgresql.ENUM(
-    "IN", "OUT", "ADJUSTMENT", "SALE", "REFUND", "INITIAL",
+    "PURCHASE",        # Inbound: received from supplier
+    "INITIAL",         # Inbound: opening stock setup
+    "SALE_REFUND",     # Inbound: customer return (automated)
+    "ADJUSTMENT",      # Manual correction (signed quantity)
+    "SALE",            # Outbound: POS sale (automated)
+    "DISPOSAL",        # Outbound: loss / damage / expiry
+    "SUPPLIER_RETURN", # Outbound: goods returned to supplier
     name="adjustment_type_enum",
 )
 
@@ -69,17 +83,24 @@ def upgrade() -> None:
         sa.Column(
             "adjustment_type",
             postgresql.ENUM(
-                "IN", "OUT", "ADJUSTMENT", "SALE", "REFUND", "INITIAL",
+                "PURCHASE", "INITIAL", "SALE_REFUND",
+                "ADJUSTMENT",
+                "SALE", "DISPOSAL", "SUPPLIER_RETURN",
                 name="adjustment_type_enum",
-                create_type=False,
+                create_type=False,  # already created above
             ),
             nullable=False,
         ),
+        # Signed delta: positive = added, negative = deducted
         sa.Column("quantity", sa.Integer(), nullable=False),
         sa.Column("quantity_before", sa.Integer(), nullable=False),
         sa.Column("quantity_after", sa.Integer(), nullable=False),
         sa.Column("reason", sa.Text(), nullable=True),
-        sa.Column("reference_id", postgresql.UUID(as_uuid=True), nullable=True),
+        # Source document link
+        sa.Column("reference_type", sa.String(50), nullable=True,
+                  comment="RECEIPT | PURCHASE_ORDER | NULL"),
+        sa.Column("reference_id", postgresql.UUID(as_uuid=True), nullable=True,
+                  comment="UUID of the linked document"),
         sa.Column(
             "created_by",
             postgresql.UUID(as_uuid=True),
@@ -92,9 +113,16 @@ def upgrade() -> None:
     op.create_index("ix_stock_adjustments_id", "stock_adjustments", ["id"])
     op.create_index("ix_stock_adjustments_product_id", "stock_adjustments", ["product_id"])
     op.create_index("ix_stock_adjustments_created_at", "stock_adjustments", ["created_at"])
+    # Index for looking up all movements linked to a receipt or PO
+    op.create_index(
+        "ix_stock_adjustments_reference",
+        "stock_adjustments",
+        ["reference_type", "reference_id"],
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("ix_stock_adjustments_reference", table_name="stock_adjustments")
     op.drop_index("ix_stock_adjustments_created_at", table_name="stock_adjustments")
     op.drop_index("ix_stock_adjustments_product_id", table_name="stock_adjustments")
     op.drop_index("ix_stock_adjustments_id", table_name="stock_adjustments")

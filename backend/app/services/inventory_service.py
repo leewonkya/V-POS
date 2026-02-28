@@ -1,10 +1,18 @@
 """
 InventoryService — business logic for stock management.
 
-Public surface used by other modules:
-  - ensure_inventory(product_id, db)   — called by ProductService on product create
-  - deduct_stock(product_id, qty, ...)  — called by ReceiptService on sale
-  - restore_stock(product_id, qty, ...) — called by ReceiptService on refund
+Public API used by other modules
+---------------------------------
+  InventoryService.ensure_inventory(product_id, db)
+      Called by ProductService after creating a product.
+
+  svc.deduct_stock(product_id, qty, actor_id, reference_id, reason)
+      Called by ReceiptService when a sale is confirmed.
+      Creates a SALE adjustment linked to the receipt.
+
+  svc.restore_stock(product_id, qty, actor_id, reference_id, reason)
+      Called by ReceiptService when a refund is processed.
+      Creates a SALE_REFUND adjustment linked to the receipt.
 """
 
 import uuid
@@ -12,14 +20,16 @@ from typing import Any, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.inventory import Inventory
+from app.models.inventory import (
+    INBOUND_TYPES,
+    MANUAL_TYPES,
+    OUTBOUND_TYPES,
+    REF_RECEIPT,
+    Inventory,
+)
 from app.repositories.inventory_repo import InventoryRepository, StockAdjustmentRepository
 from app.repositories.product_repo import ProductRepository
-from app.schemas.inventory import (
-    StockAdjustRequest,
-    StockTakeRequest,
-    ThresholdUpdateRequest,
-)
+from app.schemas.inventory import StockAdjustRequest, StockTakeRequest, ThresholdUpdateRequest
 from app.utils.exceptions import BadRequestException, NotFoundException
 from app.utils.responses import paginated_response, success_response
 
@@ -45,14 +55,33 @@ def _serialize_adjustment(adj: Any) -> dict[str, Any]:
         "id": str(adj.id),
         "product_id": str(adj.product_id),
         "adjustment_type": adj.adjustment_type,
-        "quantity": adj.quantity,
+        "quantity": adj.quantity,           # signed delta
         "quantity_before": adj.quantity_before,
         "quantity_after": adj.quantity_after,
         "reason": adj.reason,
+        "reference_type": adj.reference_type,
         "reference_id": str(adj.reference_id) if adj.reference_id else None,
         "created_by": str(adj.created_by),
         "created_at": adj.created_at.isoformat(),
     }
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+def _compute_delta(adjustment_type: str, quantity: int) -> int:
+    """
+    Convert (type, absolute_quantity) → signed delta.
+
+    - INBOUND types  : +quantity
+    - OUTBOUND types : -quantity
+    - ADJUSTMENT     : quantity is already signed (can be + or -)
+    """
+    if adjustment_type in INBOUND_TYPES:
+        return quantity          # positive
+    if adjustment_type in OUTBOUND_TYPES:
+        return -quantity         # negative
+    # ADJUSTMENT — caller passes a signed int
+    return quantity
 
 
 # ── Service ────────────────────────────────────────────────────────────────────
@@ -102,15 +131,12 @@ class InventoryService:
         page: int = 1,
         page_size: int = 20,
     ) -> dict[str, Any]:
-        # Verify product exists
         product = await self.prod_repo.get_by_id(product_id)
         if not product:
             raise NotFoundException("Product not found")
 
         adjustments, total = await self.adj_repo.get_history(
-            product_id=product_id,
-            page=page,
-            page_size=page_size,
+            product_id=product_id, page=page, page_size=page_size
         )
         return paginated_response(
             data=[_serialize_adjustment(a) for a in adjustments],
@@ -125,24 +151,24 @@ class InventoryService:
         self, data: StockAdjustRequest, actor_id: uuid.UUID
     ) -> dict[str, Any]:
         """
-        Manual stock adjustment (IN / OUT / ADJUSTMENT / INITIAL).
-        - IN / INITIAL / ADJUSTMENT: adds quantity
-        - OUT: deducts quantity (cannot go below 0)
+        Manual stock adjustment submitted via the API.
+        Type → direction mapping:
+          PURCHASE, INITIAL                  → INBOUND  (stock added)
+          DISPOSAL, SUPPLIER_RETURN          → OUTBOUND (stock deducted)
+          ADJUSTMENT                         → signed quantity (validated by schema)
         """
         inv = await self.inv_repo.get_by_product_id(data.product_id)
         if not inv:
             raise NotFoundException("Inventory record not found for this product")
 
+        delta = _compute_delta(data.adjustment_type, data.quantity)
         qty_before = inv.quantity
 
-        if data.adjustment_type in ("IN", "INITIAL", "ADJUSTMENT"):
-            delta = data.quantity
-        else:  # OUT
-            delta = -data.quantity
-            if qty_before + delta < 0:
-                raise BadRequestException(
-                    f"Insufficient stock. Available: {qty_before}, requested deduction: {data.quantity}"
-                )
+        if qty_before + delta < 0:
+            raise BadRequestException(
+                f"Insufficient stock. Available: {qty_before}, "
+                f"requested deduction: {abs(delta)}"
+            )
 
         updated = await self.inv_repo.adjust_quantity(inv, delta)
 
@@ -155,17 +181,19 @@ class InventoryService:
             quantity_after=updated.quantity,
             reason=data.reason,
             created_by=actor_id,
+            reference_type=None,
+            reference_id=None,
         )
 
         return _serialize(updated)
 
-    # ── Stock-take (bulk set) ─────────────────────────────────────────────────
+    # ── Stock-take (bulk set absolute quantities) ─────────────────────────────
 
     async def stock_take(
         self, data: StockTakeRequest, actor_id: uuid.UUID
     ) -> dict[str, Any]:
         """
-        Set absolute quantities for multiple products in one operation.
+        Set absolute quantities for multiple products at once.
         Creates an ADJUSTMENT audit record for each item that changed.
         """
         results = []
@@ -182,22 +210,25 @@ class InventoryService:
             updated = await self.inv_repo.set_quantity(inv, item.quantity)
 
             if qty_before != item.quantity:
+                delta = item.quantity - qty_before
                 await self.adj_repo.create(
                     product_id=item.product_id,
                     inventory_id=inv.id,
                     adjustment_type="ADJUSTMENT",
-                    quantity=item.quantity - qty_before,
+                    quantity=delta,
                     quantity_before=qty_before,
                     quantity_after=updated.quantity,
                     reason=reason,
                     created_by=actor_id,
+                    reference_type=None,
+                    reference_id=None,
                 )
 
             results.append(_serialize(updated))
 
         return success_response(results, f"{len(results)} product(s) updated")
 
-    # ── Update threshold ──────────────────────────────────────────────────────
+    # ── Update low-stock threshold ─────────────────────────────────────────────
 
     async def update_threshold(
         self, product_id: uuid.UUID, data: ThresholdUpdateRequest
@@ -205,12 +236,9 @@ class InventoryService:
         inv = await self.inv_repo.get_by_product_id(product_id)
         if not inv:
             raise NotFoundException("Inventory record not found for this product")
-        updated = await self.inv_repo.update(
-            inv.id, {"low_stock_threshold": data.low_stock_threshold}
-        )
-        # Re-fetch with product loaded
-        updated_with_product = await self.inv_repo.get_by_product_id(product_id)
-        return _serialize(updated_with_product)
+        await self.inv_repo.update(inv.id, {"low_stock_threshold": data.low_stock_threshold})
+        updated = await self.inv_repo.get_by_product_id(product_id)
+        return _serialize(updated)
 
     # ── Internal: called by ProductService on product creation ────────────────
 
@@ -219,6 +247,7 @@ class InventoryService:
         """
         Create an Inventory row for a new product (quantity=0).
         Called inside the same DB transaction as product creation.
+        Idempotent — returns existing row if already present.
         """
         inv_repo = InventoryRepository(db)
         existing = await inv_repo.get_by_product_id(product_id)
@@ -226,7 +255,7 @@ class InventoryService:
             return existing
         return await inv_repo.create({"product_id": product_id})
 
-    # ── Internal: called by ReceiptService ────────────────────────────────────
+    # ── Internal: called by ReceiptService (SALE) ─────────────────────────────
 
     async def deduct_stock(
         self,
@@ -234,9 +263,13 @@ class InventoryService:
         quantity: int,
         actor_id: uuid.UUID,
         reference_id: Optional[uuid.UUID] = None,
-        reason: str = "Sale",
+        reason: str = "POS sale",
     ) -> None:
-        """Deduct stock for a completed sale. Raises if insufficient."""
+        """
+        Deduct stock when a sale is confirmed.
+        Creates a SALE adjustment linked to the receipt.
+        Raises BadRequestException if stock is insufficient.
+        """
         inv = await self.inv_repo.get_by_product_id(product_id)
         if not inv:
             raise NotFoundException(f"No inventory record for product {product_id}")
@@ -245,19 +278,24 @@ class InventoryService:
                 f"Insufficient stock for product {product_id}. "
                 f"Available: {inv.quantity}, required: {quantity}"
             )
+
         qty_before = inv.quantity
         updated = await self.inv_repo.adjust_quantity(inv, -quantity)
+
         await self.adj_repo.create(
             product_id=product_id,
             inventory_id=inv.id,
             adjustment_type="SALE",
-            quantity=-quantity,
+            quantity=-quantity,             # signed delta
             quantity_before=qty_before,
             quantity_after=updated.quantity,
             reason=reason,
-            reference_id=reference_id,
             created_by=actor_id,
+            reference_type=REF_RECEIPT,
+            reference_id=reference_id,
         )
+
+    # ── Internal: called by ReceiptService (REFUND) ───────────────────────────
 
     async def restore_stock(
         self,
@@ -265,22 +303,28 @@ class InventoryService:
         quantity: int,
         actor_id: uuid.UUID,
         reference_id: Optional[uuid.UUID] = None,
-        reason: str = "Refund",
+        reason: str = "Refund — stock restored",
     ) -> None:
-        """Restore stock for a refunded sale."""
+        """
+        Restore stock when a sale is refunded.
+        Creates a SALE_REFUND adjustment linked to the receipt.
+        """
         inv = await self.inv_repo.get_by_product_id(product_id)
         if not inv:
             raise NotFoundException(f"No inventory record for product {product_id}")
+
         qty_before = inv.quantity
         updated = await self.inv_repo.adjust_quantity(inv, quantity)
+
         await self.adj_repo.create(
             product_id=product_id,
             inventory_id=inv.id,
-            adjustment_type="REFUND",
-            quantity=quantity,
+            adjustment_type="SALE_REFUND",
+            quantity=quantity,              # signed delta (positive = restoring)
             quantity_before=qty_before,
             quantity_after=updated.quantity,
             reason=reason,
-            reference_id=reference_id,
             created_by=actor_id,
+            reference_type=REF_RECEIPT,
+            reference_id=reference_id,
         )

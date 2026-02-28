@@ -1,0 +1,214 @@
+{
+  "info": {
+    "name": "MiniPOS API — Receipts",
+    "_postman_id": "minipos-receipts-v1",
+    "description": "POS sales, refunds, and receipt printing.\n\nPrerequisite: Login (MiniPOS_Auth) to populate {{access_token}}.\nSet {{receipt_id}} after creating a sale.\n\nSale flow:\n  1. Create Sale → receipt_id auto-saved\n  2. Get Receipt → view full detail\n  3. Print Receipt → print-ready JSON\n  4. Refund Receipt → full reversal (stock + loyalty restored)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url",    "value": "http://localhost:8000", "type": "string" },
+    { "key": "access_token","value": "", "type": "string" },
+    { "key": "receipt_id",  "value": "", "type": "string" },
+    { "key": "customer_id", "value": "", "type": "string" },
+    { "key": "product_id",  "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Receipts",
+      "item": [
+        {
+          "name": "List Receipts",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/receipts?page=1&page_size=20",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","receipts"],
+              "query": [
+                { "key": "page",           "value": "1" },
+                { "key": "page_size",      "value": "20" },
+                { "key": "search",         "value": "REC-", "disabled": true },
+                { "key": "customer_id",    "value": "{{customer_id}}", "disabled": true },
+                { "key": "payment_status", "value": "PAID", "disabled": true },
+                { "key": "payment_method", "value": "CASH", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Receipt Detail",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/receipts/{{receipt_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","receipts","{{receipt_id}}"]
+            },
+            "description": "Full detail: items, payment transactions, customer info."
+          }
+        },
+        {
+          "name": "Print Receipt",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/receipts/{{receipt_id}}/print",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","receipts","{{receipt_id}}","print"]
+            },
+            "description": "Print-ready JSON — same as detail with print_ready=true flag."
+          }
+        },
+        {
+          "name": "Refund Receipt",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Customer changed mind\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/receipts/{{receipt_id}}/refund",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","receipts","{{receipt_id}}","refund"]
+            },
+            "description": "Full refund: restores stock, reverses loyalty points, marks REFUNDED."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Create Sales",
+      "item": [
+        {
+          "name": "CASH Sale — Guest Customer",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "const res = pm.response.json();",
+                "if (res.data) pm.collectionVariables.set('receipt_id', res.data.id);",
+                "pm.test('Created 201', () => pm.response.to.have.status(201));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    { \"product_id\": \"{{product_id}}\", \"quantity\": 2, \"discount\": \"0\" }\n  ],\n  \"discount_amount\": \"0\",\n  \"tax_amount\": \"0\",\n  \"payment_method\": \"CASH\",\n  \"amount_paid\": \"200000\",\n  \"notes\": \"Walk-in customer\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/receipts",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","receipts"]
+            },
+            "description": "No customer_id → defaults to Guest. No loyalty points earned."
+          }
+        },
+        {
+          "name": "CASH Sale — Named Customer + Loyalty",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "const res = pm.response.json();",
+                "if (res.data) pm.collectionVariables.set('receipt_id', res.data.id);",
+                "pm.test('Created 201', () => pm.response.to.have.status(201));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": \"{{customer_id}}\",\n  \"items\": [\n    { \"product_id\": \"{{product_id}}\", \"quantity\": 3, \"discount\": \"5000\" }\n  ],\n  \"discount_amount\": \"10000\",\n  \"tax_amount\": \"0\",\n  \"payment_method\": \"CASH\",\n  \"amount_paid\": \"500000\",\n  \"notes\": \"Regular customer — applied member discount\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/receipts",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","receipts"]
+            },
+            "description": "Named customer earns loyalty points (1 pt per 10,000 VND)."
+          }
+        },
+        {
+          "name": "CARD Sale",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "const res = pm.response.json();",
+                "if (res.data) pm.collectionVariables.set('receipt_id', res.data.id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": \"{{customer_id}}\",\n  \"items\": [\n    { \"product_id\": \"{{product_id}}\", \"quantity\": 1 }\n  ],\n  \"payment_method\": \"CARD\",\n  \"amount_paid\": \"150000\",\n  \"transaction_ref\": \"VISA-APPR-8821\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/receipts",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","receipts"]
+            }
+          }
+        },
+        {
+          "name": "MIXED Payment (Cash + Card)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "const res = pm.response.json();",
+                "if (res.data) pm.collectionVariables.set('receipt_id', res.data.id);"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": \"{{customer_id}}\",\n  \"items\": [\n    { \"product_id\": \"{{product_id}}\", \"quantity\": 2 }\n  ],\n  \"payment_method\": \"MIXED\",\n  \"amount_paid\": \"300000\",\n  \"payments\": [\n    { \"payment_method\": \"CASH\", \"amount\": \"100000\" },\n    { \"payment_method\": \"CARD\", \"amount\": \"200000\", \"transaction_ref\": \"MC-APPR-4419\" }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/receipts",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","receipts"]
+            },
+            "description": "MIXED: sum of payments[] must equal amount_paid. Creates one PaymentTransaction per method."
+          }
+        }
+      ]
+    }
+  ]
+}

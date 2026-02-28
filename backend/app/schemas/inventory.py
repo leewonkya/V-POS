@@ -6,41 +6,66 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-
-VALID_ADJUSTMENT_TYPES = {"IN", "OUT", "ADJUSTMENT", "INITIAL"}
-# SALE and REFUND are reserved for the Receipt module (automated)
+from app.models.inventory import MANUAL_TYPES
 
 
 # ── Request schemas ────────────────────────────────────────────────────────────
 
 class StockAdjustRequest(BaseModel):
-    """Manual stock adjustment payload."""
+    """
+    Manual stock adjustment payload.
+
+    Direction rules:
+      PURCHASE, INITIAL          → always INBOUND  (quantity must be > 0)
+      DISPOSAL, SUPPLIER_RETURN  → always OUTBOUND (quantity must be > 0)
+      ADJUSTMENT                 → signed quantity (positive = add, negative = deduct, nonzero)
+    """
 
     product_id: UUID
     adjustment_type: str = Field(
-        ..., description="IN | OUT | ADJUSTMENT | INITIAL"
+        ...,
+        description=(
+            "PURCHASE | INITIAL | DISPOSAL | SUPPLIER_RETURN | ADJUSTMENT\n"
+            "SALE and SALE_REFUND are automated by the Receipt module."
+        ),
     )
-    quantity: int = Field(..., description="Absolute quantity (always positive)")
+    quantity: int = Field(
+        ...,
+        description=(
+            "Absolute quantity for directional types (PURCHASE/INITIAL/DISPOSAL/SUPPLIER_RETURN).\n"
+            "Signed integer for ADJUSTMENT (positive = add, negative = deduct)."
+        ),
+    )
     reason: Optional[str] = Field(default=None, max_length=500)
 
     @field_validator("adjustment_type")
     @classmethod
     def validate_type(cls, v: str) -> str:
         upper = v.upper()
-        if upper not in VALID_ADJUSTMENT_TYPES:
+        if upper not in MANUAL_TYPES:
             raise ValueError(
-                f"adjustment_type must be one of: {', '.join(sorted(VALID_ADJUSTMENT_TYPES))}"
+                f"adjustment_type must be one of: {', '.join(sorted(MANUAL_TYPES))}. "
+                "SALE and SALE_REFUND are automated by the Receipt module."
             )
         return upper
 
-    @field_validator("quantity")
-    @classmethod
-    def validate_qty(cls, v: int) -> int:
-        if v <= 0:
-            raise ValueError("quantity must be a positive integer")
-        return v
+    @model_validator(mode="after")
+    def validate_quantity(self) -> "StockAdjustRequest":
+        qty = self.quantity
+        adj_type = self.adjustment_type
+        if adj_type == "ADJUSTMENT":
+            if qty == 0:
+                raise ValueError("ADJUSTMENT quantity must be nonzero")
+        else:
+            # All other manual types are directional — quantity must be positive
+            if qty <= 0:
+                raise ValueError(
+                    f"{adj_type}: quantity must be a positive integer "
+                    "(the direction is determined by the type)"
+                )
+        return self
 
 
 class StockTakeItem(BaseModel):
@@ -52,7 +77,10 @@ class StockTakeItem(BaseModel):
 
 
 class StockTakeRequest(BaseModel):
-    """Bulk stock-take: set absolute quantities for multiple products at once."""
+    """
+    Bulk stock-take: set absolute quantities for multiple products at once.
+    Creates an ADJUSTMENT audit record for each item whose quantity changed.
+    """
 
     items: list[StockTakeItem] = Field(..., min_length=1)
     reason: Optional[str] = Field(
@@ -62,7 +90,7 @@ class StockTakeRequest(BaseModel):
 
 
 class ThresholdUpdateRequest(BaseModel):
-    """Update low-stock threshold for a single inventory row."""
+    """Update low-stock alert threshold for a single inventory row."""
 
     low_stock_threshold: int = Field(..., ge=0)
 
@@ -75,10 +103,11 @@ class StockAdjustmentOut(BaseModel):
     id: UUID
     product_id: UUID
     adjustment_type: str
-    quantity: int
+    quantity: int           # signed delta: positive = added, negative = deducted
     quantity_before: int
     quantity_after: int
     reason: Optional[str]
+    reference_type: Optional[str]   # RECEIPT | PURCHASE_ORDER | None
     reference_id: Optional[UUID]
     created_by: UUID
     created_at: datetime
@@ -87,7 +116,7 @@ class StockAdjustmentOut(BaseModel):
 
 
 class InventoryOut(BaseModel):
-    """Single inventory row."""
+    """Full inventory row for a single product."""
 
     id: UUID
     product_id: UUID
@@ -103,7 +132,7 @@ class InventoryOut(BaseModel):
 
 
 class InventoryListOut(BaseModel):
-    """Compact row for the inventory list."""
+    """Compact row used in the paginated inventory list."""
 
     product_id: UUID
     product_name: str

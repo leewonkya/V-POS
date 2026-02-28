@@ -2,7 +2,7 @@
   "info": {
     "name": "MiniPOS API — Inventory",
     "_postman_id": "minipos-inventory-v1",
-    "description": "Stock management — view levels, adjust stock, bulk stock-take, audit history.\n\nPrerequisite: Login first (MiniPOS_Auth collection) to populate {{access_token}}.\nSet {{product_id}} to a valid product UUID before running adjustment endpoints.",
+    "description": "Stock management — view levels, adjust stock, bulk stock-take, audit history.\n\nPrerequisite: Login first (MiniPOS_Auth collection) to populate {{access_token}}.\nSet {{product_id}} to a valid product UUID before running adjustment endpoints.\n\nAdjustment type reference:\n  INBOUND  (adds stock) : PURCHASE | INITIAL | SALE_REFUND*\n  OUTBOUND (deducts)    : DISPOSAL | SUPPLIER_RETURN | SALE*\n  SIGNED   (manual ±)   : ADJUSTMENT\n  * automated by Receipt module, not available here",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -30,7 +30,7 @@
                 { "key": "low_stock_only", "value": "true", "disabled": true }
               ]
             },
-            "description": "Paginated inventory list. Enable low_stock_only=true to filter to items at/below threshold."
+            "description": "Paginated inventory list with product name and low-stock flag."
           }
         },
         {
@@ -47,7 +47,7 @@
                 { "key": "page_size", "value": "20" }
               ]
             },
-            "description": "Shortcut for items at or below their low-stock threshold."
+            "description": "Items at or below their low-stock threshold."
           }
         },
         {
@@ -59,8 +59,7 @@
               "raw": "{{base_url}}/api/v1/inventory/{{product_id}}",
               "host": ["{{base_url}}"],
               "path": ["api","v1","inventory","{{product_id}}"]
-            },
-            "description": "Current stock level and threshold for a single product."
+            }
           }
         },
         {
@@ -77,7 +76,7 @@
                 { "key": "page_size", "value": "20" }
               ]
             },
-            "description": "Paginated stock movement audit log for one product (newest first)."
+            "description": "Full audit trail per product. Shows reference_type (RECEIPT/PURCHASE_ORDER) and reference_id for traceability."
           }
         },
         {
@@ -102,10 +101,10 @@
       ]
     },
     {
-      "name": "Stock Adjustments",
+      "name": "Inbound Adjustments",
       "item": [
         {
-          "name": "Stock IN (Receive Stock)",
+          "name": "PURCHASE — Receive from Supplier",
           "request": {
             "method": "POST",
             "header": [
@@ -114,57 +113,18 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"IN\",\n  \"quantity\": 50,\n  \"reason\": \"Received from supplier PO-001\"\n}"
+              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"PURCHASE\",\n  \"quantity\": 50,\n  \"reason\": \"Received from supplier — PO-2026-001\"\n}"
             },
             "url": {
               "raw": "{{base_url}}/api/v1/inventory/adjust",
               "host": ["{{base_url}}"],
               "path": ["api","v1","inventory","adjust"]
             },
-            "description": "Add stock — use when goods are received from a supplier."
+            "description": "Inbound: goods received from a supplier. Stock increases."
           }
         },
         {
-          "name": "Stock OUT (Remove Stock)",
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "Content-Type",  "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{access_token}}" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"OUT\",\n  \"quantity\": 3,\n  \"reason\": \"Damaged goods written off\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/api/v1/inventory/adjust",
-              "host": ["{{base_url}}"],
-              "path": ["api","v1","inventory","adjust"]
-            },
-            "description": "Deduct stock — use for losses, damage, or expiry. Cannot go below 0."
-          }
-        },
-        {
-          "name": "Manual Adjustment (Correction)",
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "Content-Type",  "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{access_token}}" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"ADJUSTMENT\",\n  \"quantity\": 2,\n  \"reason\": \"Recount correction after physical check\"\n}"
-            },
-            "url": {
-              "raw": "{{base_url}}/api/v1/inventory/adjust",
-              "host": ["{{base_url}}"],
-              "path": ["api","v1","inventory","adjust"]
-            }
-          }
-        },
-        {
-          "name": "Initial Stock Setup",
+          "name": "INITIAL — Opening Stock Setup",
           "request": {
             "method": "POST",
             "header": [
@@ -180,7 +140,97 @@
               "host": ["{{base_url}}"],
               "path": ["api","v1","inventory","adjust"]
             },
-            "description": "Use INITIAL for first-time stock loading when going live."
+            "description": "Inbound: use once when initialising stock for the first time."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Outbound Adjustments",
+      "item": [
+        {
+          "name": "DISPOSAL — Write Off Damaged / Expired",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"DISPOSAL\",\n  \"quantity\": 3,\n  \"reason\": \"Expired goods disposed of\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/adjust",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","adjust"]
+            },
+            "description": "Outbound: loss, damage, or expiry. Stock decreases. Cannot go below 0."
+          }
+        },
+        {
+          "name": "SUPPLIER_RETURN — Return Goods to Supplier",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"SUPPLIER_RETURN\",\n  \"quantity\": 5,\n  \"reason\": \"Defective batch returned to ABC Supplier\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/adjust",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","adjust"]
+            },
+            "description": "Outbound: send goods back to supplier. Stock decreases."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Manual Correction",
+      "item": [
+        {
+          "name": "ADJUSTMENT — Positive Correction",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"ADJUSTMENT\",\n  \"quantity\": 5,\n  \"reason\": \"Found 5 extra units during recount\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/adjust",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","adjust"]
+            },
+            "description": "ADJUSTMENT with positive quantity adds stock."
+          }
+        },
+        {
+          "name": "ADJUSTMENT — Negative Correction",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"ADJUSTMENT\",\n  \"quantity\": -3,\n  \"reason\": \"System showed 3 more than physical count\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/adjust",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","adjust"]
+            },
+            "description": "ADJUSTMENT with negative quantity deducts stock."
           }
         },
         {
@@ -193,14 +243,14 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"items\": [\n    { \"product_id\": \"{{product_id}}\", \"quantity\": 45 },\n    { \"product_id\": \"{{product_id}}\", \"quantity\": 22, \"reason\": \"Specific item note\" }\n  ],\n  \"reason\": \"Monthly stock count\"\n}"
+              "raw": "{\n  \"items\": [\n    { \"product_id\": \"{{product_id}}\", \"quantity\": 45 },\n    { \"product_id\": \"{{product_id}}\", \"quantity\": 22, \"reason\": \"Specific note\" }\n  ],\n  \"reason\": \"Monthly stock count\"\n}"
             },
             "url": {
               "raw": "{{base_url}}/api/v1/inventory/stock-take",
               "host": ["{{base_url}}"],
               "path": ["api","v1","inventory","stock-take"]
             },
-            "description": "Set absolute quantities for multiple products at once. Creates ADJUSTMENT records for any items that changed."
+            "description": "Set absolute quantities for multiple products. ADJUSTMENT audit records created for changed items."
           }
         }
       ]

@@ -89,7 +89,7 @@ class CustomerService:
             raise NotFoundException("Customer not found")
         return _serialize_detail(customer)
 
-    # ── Purchase history (stub — populated by Receipt module) ─────────────────
+    # ── Purchase history ───────────────────────────────────────────────────────
 
     async def get_receipts(
         self, customer_id: uuid.UUID, page: int = 1, page_size: int = 20
@@ -97,8 +97,10 @@ class CustomerService:
         customer = await self.repo.get_by_id(customer_id)
         if not customer:
             raise NotFoundException("Customer not found")
-        # Receipt module will provide the real implementation
-        return paginated_response(data=[], total=0, page=page, page_size=page_size)
+        from app.services.receipt_service import ReceiptService  # avoid circular at module load
+        return await ReceiptService(self.db).list(
+            page=page, page_size=page_size, customer_id=customer_id
+        )
 
     # ── Create ────────────────────────────────────────────────────────────────
 

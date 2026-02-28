@@ -87,7 +87,7 @@ class CustomerRepository(BaseRepository[Customer]):
         if not customer or customer.is_guest:
             return customer
 
-        customer.total_spent += amount
+        customer.total_spent = max(Decimal("0"), customer.total_spent + amount)
         customer.loyalty_points = max(0, customer.loyalty_points + loyalty_points_delta)
         customer.updated_at = datetime.now(timezone.utc)
 

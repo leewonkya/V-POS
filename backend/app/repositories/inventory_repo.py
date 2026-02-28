@@ -118,6 +118,7 @@ class StockAdjustmentRepository:
         quantity_after: int,
         created_by: uuid.UUID,
         reason: Optional[str] = None,
+        reference_type: Optional[str] = None,
         reference_id: Optional[uuid.UUID] = None,
     ) -> StockAdjustment:
         record = StockAdjustment(
@@ -128,6 +129,7 @@ class StockAdjustmentRepository:
             quantity_before=quantity_before,
             quantity_after=quantity_after,
             reason=reason,
+            reference_type=reference_type,
             reference_id=reference_id,
             created_by=created_by,
         )
