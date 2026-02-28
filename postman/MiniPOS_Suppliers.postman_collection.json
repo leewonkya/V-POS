@@ -1,0 +1,174 @@
+{
+  "info": {
+    "name": "MiniPOS API — Suppliers",
+    "_postman_id": "minipos-suppliers-v1",
+    "description": "Supplier management + product-supplier linking.\n\nPrerequisite: Login first (MiniPOS_Auth collection) to populate {{access_token}}.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url",     "value": "http://localhost:8000", "type": "string" },
+    { "key": "access_token", "value": "", "type": "string" },
+    { "key": "supplier_id",  "value": "", "type": "string" },
+    { "key": "product_id",   "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Suppliers",
+      "item": [
+        {
+          "name": "List Suppliers",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/suppliers?page=1&page_size=20",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","suppliers"],
+              "query": [
+                { "key": "page",      "value": "1" },
+                { "key": "page_size", "value": "20" },
+                { "key": "search",    "value": "", "disabled": true },
+                { "key": "is_active", "value": "true", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Supplier Detail",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/suppliers/{{supplier_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","suppliers","{{supplier_id}}"]
+            },
+            "description": "Returns supplier detail including linked products."
+          }
+        },
+        {
+          "name": "Get Supplier Products",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/suppliers/{{supplier_id}}/products",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","suppliers","{{supplier_id}}","products"]
+            }
+          }
+        },
+        {
+          "name": "Create Supplier",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "const res = pm.response.json();",
+                "if (res.data) pm.collectionVariables.set('supplier_id', res.data.id);",
+                "pm.test('Created 201', () => pm.response.to.have.status(201));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"TechDistributor Co.\",\n  \"contact_person\": \"Nguyen Van A\",\n  \"phone\": \"0901234567\",\n  \"email\": \"contact@techdist.com\",\n  \"address\": \"123 Le Loi, Ho Chi Minh City\",\n  \"tax_code\": \"0123456789\",\n  \"notes\": \"Primary tech goods supplier\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/suppliers",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","suppliers"]
+            }
+          }
+        },
+        {
+          "name": "Update Supplier",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"contact_person\": \"Tran Thi B\",\n  \"notes\": \"Updated contact\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/suppliers/{{supplier_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","suppliers","{{supplier_id}}"]
+            }
+          }
+        },
+        {
+          "name": "Delete Supplier",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/suppliers/{{supplier_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","suppliers","{{supplier_id}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Product-Supplier Links",
+      "item": [
+        {
+          "name": "Get Product Suppliers",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/products/{{product_id}}/suppliers",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","products","{{product_id}}","suppliers"]
+            }
+          }
+        },
+        {
+          "name": "Link Supplier to Product",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"supplier_id\": \"{{supplier_id}}\",\n  \"supply_price\": \"750.00\",\n  \"is_primary\": true\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/products/{{product_id}}/suppliers",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","products","{{product_id}}","suppliers"]
+            },
+            "description": "Link a supplier to a product. If already linked, updates supply_price and is_primary."
+          }
+        },
+        {
+          "name": "Unlink Supplier from Product",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/products/{{product_id}}/suppliers/{{supplier_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","products","{{product_id}}","suppliers","{{supplier_id}}"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

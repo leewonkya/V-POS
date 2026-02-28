@@ -1,0 +1,196 @@
+{
+  "info": {
+    "name": "MiniPOS API — Customers",
+    "_postman_id": "minipos-customers-v1",
+    "description": "Customer management + loyalty points.\n\nPrerequisite: Login first (MiniPOS_Auth collection) to populate {{access_token}}.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url",     "value": "http://localhost:8000", "type": "string" },
+    { "key": "access_token", "value": "", "type": "string" },
+    { "key": "customer_id",  "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Customers",
+      "item": [
+        {
+          "name": "List Customers",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/customers?page=1&page_size=20",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","customers"],
+              "query": [
+                { "key": "page",           "value": "1" },
+                { "key": "page_size",      "value": "20" },
+                { "key": "search",         "value": "", "disabled": true },
+                { "key": "customer_group", "value": "VIP", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Guest Customer",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/customers/guest",
+              "host": ["{{base_url}}"], "path": ["api","v1","customers","guest"]
+            },
+            "description": "Returns the default walk-in Guest customer (used for anonymous sales)."
+          }
+        },
+        {
+          "name": "Get Customer Detail",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/customers/{{customer_id}}",
+              "host": ["{{base_url}}"], "path": ["api","v1","customers","{{customer_id}}"]
+            }
+          }
+        },
+        {
+          "name": "Get Customer Receipts",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/customers/{{customer_id}}/receipts?page=1&page_size=20",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","customers","{{customer_id}}","receipts"],
+              "query": [
+                { "key": "page",      "value": "1" },
+                { "key": "page_size", "value": "20" }
+              ]
+            },
+            "description": "Purchase history. Returns empty list until Receipt module is implemented."
+          }
+        },
+        {
+          "name": "Create Customer (REGULAR)",
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "const res = pm.response.json();",
+                "if (res.data) pm.collectionVariables.set('customer_id', res.data.id);",
+                "pm.test('Created 201', () => pm.response.to.have.status(201));"
+              ]
+            }
+          }],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Nguyen Van B\",\n  \"phone\": \"0912345678\",\n  \"email\": \"nguyenvanb@email.com\",\n  \"address\": \"456 Nguyen Hue, HCMC\",\n  \"customer_group\": \"REGULAR\",\n  \"notes\": \"Preferred customer\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/customers",
+              "host": ["{{base_url}}"], "path": ["api","v1","customers"]
+            }
+          }
+        },
+        {
+          "name": "Create Customer (VIP)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Tran Thi C\",\n  \"phone\": \"0987654321\",\n  \"customer_group\": \"VIP\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/customers",
+              "host": ["{{base_url}}"], "path": ["api","v1","customers"]
+            }
+          }
+        },
+        {
+          "name": "Update Customer",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"address\": \"789 Tran Hung Dao, HCMC\",\n  \"notes\": \"Updated address\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/customers/{{customer_id}}",
+              "host": ["{{base_url}}"], "path": ["api","v1","customers","{{customer_id}}"]
+            }
+          }
+        },
+        {
+          "name": "Delete Customer",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/customers/{{customer_id}}",
+              "host": ["{{base_url}}"], "path": ["api","v1","customers","{{customer_id}}"]
+            },
+            "description": "Soft-delete. The Guest customer record is protected and cannot be deleted."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Loyalty Points",
+      "item": [
+        {
+          "name": "Add Loyalty Points",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"points\": 100,\n  \"reason\": \"Bonus for large purchase\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/customers/{{customer_id}}/loyalty",
+              "host": ["{{base_url}}"], "path": ["api","v1","customers","{{customer_id}}","loyalty"]
+            }
+          }
+        },
+        {
+          "name": "Deduct Loyalty Points",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"points\": -50,\n  \"reason\": \"Points redemption for discount\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/customers/{{customer_id}}/loyalty",
+              "host": ["{{base_url}}"], "path": ["api","v1","customers","{{customer_id}}","loyalty"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

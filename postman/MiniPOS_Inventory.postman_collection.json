@@ -1,0 +1,209 @@
+{
+  "info": {
+    "name": "MiniPOS API — Inventory",
+    "_postman_id": "minipos-inventory-v1",
+    "description": "Stock management — view levels, adjust stock, bulk stock-take, audit history.\n\nPrerequisite: Login first (MiniPOS_Auth collection) to populate {{access_token}}.\nSet {{product_id}} to a valid product UUID before running adjustment endpoints.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url",    "value": "http://localhost:8000", "type": "string" },
+    { "key": "access_token","value": "", "type": "string" },
+    { "key": "product_id",  "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Inventory",
+      "item": [
+        {
+          "name": "List Inventory",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory?page=1&page_size=20",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory"],
+              "query": [
+                { "key": "page",           "value": "1" },
+                { "key": "page_size",      "value": "20" },
+                { "key": "search",         "value": "", "disabled": true },
+                { "key": "low_stock_only", "value": "true", "disabled": true }
+              ]
+            },
+            "description": "Paginated inventory list. Enable low_stock_only=true to filter to items at/below threshold."
+          }
+        },
+        {
+          "name": "List Low-Stock Items",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/low-stock?page=1&page_size=20",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","low-stock"],
+              "query": [
+                { "key": "page",      "value": "1" },
+                { "key": "page_size", "value": "20" }
+              ]
+            },
+            "description": "Shortcut for items at or below their low-stock threshold."
+          }
+        },
+        {
+          "name": "Get Product Inventory",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/{{product_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","{{product_id}}"]
+            },
+            "description": "Current stock level and threshold for a single product."
+          }
+        },
+        {
+          "name": "Get Adjustment History",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{access_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/{{product_id}}/history?page=1&page_size=20",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","{{product_id}}","history"],
+              "query": [
+                { "key": "page",      "value": "1" },
+                { "key": "page_size", "value": "20" }
+              ]
+            },
+            "description": "Paginated stock movement audit log for one product (newest first)."
+          }
+        },
+        {
+          "name": "Update Low-Stock Threshold",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"low_stock_threshold\": 5\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/{{product_id}}/threshold",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","{{product_id}}","threshold"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Stock Adjustments",
+      "item": [
+        {
+          "name": "Stock IN (Receive Stock)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"IN\",\n  \"quantity\": 50,\n  \"reason\": \"Received from supplier PO-001\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/adjust",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","adjust"]
+            },
+            "description": "Add stock — use when goods are received from a supplier."
+          }
+        },
+        {
+          "name": "Stock OUT (Remove Stock)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"OUT\",\n  \"quantity\": 3,\n  \"reason\": \"Damaged goods written off\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/adjust",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","adjust"]
+            },
+            "description": "Deduct stock — use for losses, damage, or expiry. Cannot go below 0."
+          }
+        },
+        {
+          "name": "Manual Adjustment (Correction)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"ADJUSTMENT\",\n  \"quantity\": 2,\n  \"reason\": \"Recount correction after physical check\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/adjust",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","adjust"]
+            }
+          }
+        },
+        {
+          "name": "Initial Stock Setup",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"product_id\": \"{{product_id}}\",\n  \"adjustment_type\": \"INITIAL\",\n  \"quantity\": 100,\n  \"reason\": \"Opening stock on system go-live\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/adjust",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","adjust"]
+            },
+            "description": "Use INITIAL for first-time stock loading when going live."
+          }
+        },
+        {
+          "name": "Bulk Stock-Take",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type",  "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    { \"product_id\": \"{{product_id}}\", \"quantity\": 45 },\n    { \"product_id\": \"{{product_id}}\", \"quantity\": 22, \"reason\": \"Specific item note\" }\n  ],\n  \"reason\": \"Monthly stock count\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/inventory/stock-take",
+              "host": ["{{base_url}}"],
+              "path": ["api","v1","inventory","stock-take"]
+            },
+            "description": "Set absolute quantities for multiple products at once. Creates ADJUSTMENT records for any items that changed."
+          }
+        }
+      ]
+    }
+  ]
+}
