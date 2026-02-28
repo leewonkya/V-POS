@@ -23,7 +23,9 @@ import {
   categoryFormSchema,
   type CategoryFormValues,
 } from '@/features/categories/validators'
+import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { useCrudModal } from '@/hooks/useCrudModal'
+import { useToast } from '@/hooks/useToast'
 import { getApiErrorMessage } from '@/lib/utils'
 
 const defaultFormValues: CategoryFormValues = {
@@ -40,6 +42,8 @@ export function CategoriesPage() {
   const createMutation = useCreateCategory()
   const updateMutation = useUpdateCategory()
   const deleteMutation = useDeleteCategory()
+  const confirm = useConfirmDialog()
+  const toast = useToast()
 
   const form = useForm<CategoryFormValues>({
     resolver: zodResolver(categoryFormSchema),
@@ -91,8 +95,15 @@ export function CategoriesPage() {
   }
 
   async function onDelete(id: string, name: string) {
-    if (!window.confirm(`Delete category "${name}"?`)) return
+    const ok = await confirm({
+      title: 'Delete category',
+      description: `Delete "${name}"? Products in this category will be unlinked.`,
+      confirmLabel: 'Delete',
+      variant: 'danger',
+    })
+    if (!ok) return
     await deleteMutation.mutateAsync(id)
+    toast.success('Category deleted')
     if (crudModal.editingItem?.id === id) {
       resetForm()
     }
@@ -113,8 +124,10 @@ export function CategoriesPage() {
           parent_id: values.parent_id ? values.parent_id : null,
         },
       })
+      toast.success('Category updated')
     } else {
       await createMutation.mutateAsync(payload)
+      toast.success('Category created')
     }
 
     resetForm()
@@ -265,4 +278,3 @@ export function CategoriesPage() {
     </div>
   )
 }
-

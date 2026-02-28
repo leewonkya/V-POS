@@ -3,8 +3,8 @@ ReceiptRepository, ReceiptItemRepository, PaymentTransactionRepository.
 """
 
 import uuid
-from datetime import datetime, timezone
-from typing import Optional, Sequence, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional, Sequence, Tuple
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -83,6 +83,75 @@ class ReceiptRepository(BaseRepository[Receipt]):
         )
         result = await self.db.execute(q)
         return result.scalars().all(), total
+
+    # ── Daily summary ─────────────────────────────────────────────────────────
+
+    async def daily_summary(self, date: Optional[datetime] = None) -> dict[str, Any]:
+        """Aggregate sales stats for a given UTC date (default: today)."""
+        target = (date or datetime.now(timezone.utc)).date()
+        day_start = datetime(target.year, target.month, target.day, tzinfo=timezone.utc)
+        day_end = day_start + timedelta(days=1)
+
+        # PAID receipts for the day
+        paid = await self.db.execute(
+            select(
+                func.count(Receipt.id).label("count"),
+                func.coalesce(func.sum(Receipt.final_amount), 0).label("revenue"),
+            ).where(
+                Receipt.is_deleted.is_(False),
+                Receipt.payment_status == "PAID",
+                Receipt.created_at >= day_start,
+                Receipt.created_at < day_end,
+            )
+        )
+        paid_row = paid.one()
+
+        refund_count: int = (
+            await self.db.scalar(
+                select(func.count(Receipt.id)).where(
+                    Receipt.is_deleted.is_(False),
+                    Receipt.payment_status == "REFUNDED",
+                    Receipt.created_at >= day_start,
+                    Receipt.created_at < day_end,
+                )
+            )
+        ) or 0
+
+        # Breakdown by payment method (PAID only)
+        breakdown_rows = await self.db.execute(
+            select(
+                Receipt.payment_method,
+                func.count(Receipt.id).label("count"),
+                func.coalesce(func.sum(Receipt.final_amount), 0).label("total"),
+            )
+            .where(
+                Receipt.is_deleted.is_(False),
+                Receipt.payment_status == "PAID",
+                Receipt.created_at >= day_start,
+                Receipt.created_at < day_end,
+            )
+            .group_by(Receipt.payment_method)
+        )
+
+        total_count: int = paid_row.count or 0
+        total_revenue = paid_row.revenue or 0
+        avg = (total_revenue / total_count) if total_count > 0 else 0
+
+        return {
+            "date": target.isoformat(),
+            "total_receipts": total_count,
+            "total_revenue": str(total_revenue),
+            "average_receipt_value": str(round(avg, 2)),
+            "refund_count": refund_count,
+            "payment_method_breakdown": [
+                {
+                    "payment_method": row.payment_method,
+                    "count": row.count,
+                    "total": str(row.total),
+                }
+                for row in breakdown_rows
+            ],
+        }
 
     # ── Receipt number generation ─────────────────────────────────────────────
 

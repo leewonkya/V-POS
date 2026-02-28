@@ -25,10 +25,31 @@ import {
   productFormSchema,
   type ProductFormValues,
 } from '@/features/products/validators'
+import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { useCrudModal } from '@/hooks/useCrudModal'
+import { useToast } from '@/hooks/useToast'
 import { formatCurrencyVND, getApiErrorMessage } from '@/lib/utils'
 
 const PAGE_SIZE = 10
+const TYPE_CODE_REGEX = /^[A-Z][A-Z0-9_]{1,30}$/
+
+interface ProductVariantAttributeDraft {
+  id: string
+  type_code: string
+  value: string
+}
+
+interface ProductVariantDraft {
+  id: string
+  name: string
+  sku: string
+  barcode: string
+  unit: ProductFormValues['unit']
+  cost_price: number
+  selling_price: number
+  is_active: boolean
+  attributes: ProductVariantAttributeDraft[]
+}
 
 const defaultFormValues: ProductFormValues = {
   name: '',
@@ -43,11 +64,93 @@ const defaultFormValues: ProductFormValues = {
   is_active: true,
 }
 
+function createId() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function newVariant(): ProductVariantDraft {
+  return {
+    id: createId(),
+    name: '',
+    sku: '',
+    barcode: '',
+    unit: 'PCS',
+    cost_price: 0,
+    selling_price: 0,
+    is_active: true,
+    attributes: [{ id: createId(), type_code: '', value: '' }],
+  }
+}
+
+function validateVariantDraft(variants: ProductVariantDraft[]) {
+  if (variants.length === 0) return null
+
+  const skuSeen = new Set<string>()
+
+  for (let i = 0; i < variants.length; i += 1) {
+    const variant = variants[i]
+    const variantNo = i + 1
+    const sku = variant.sku.trim()
+    const name = variant.name.trim()
+    if (!name) return `Variant #${variantNo}: name is required.`
+    if (!sku) return `Variant #${variantNo}: SKU is required.`
+    if (skuSeen.has(sku)) return `Variant #${variantNo}: duplicate SKU "${sku}" in variants.`
+    skuSeen.add(sku)
+
+    if (variant.cost_price < 0 || Number.isNaN(variant.cost_price)) {
+      return `Variant #${variantNo}: cost price must be >= 0.`
+    }
+    if (variant.selling_price < 0 || Number.isNaN(variant.selling_price)) {
+      return `Variant #${variantNo}: selling price must be >= 0.`
+    }
+
+    if (variant.attributes.length === 0) {
+      return `Variant #${variantNo}: at least one attribute is required.`
+    }
+
+    const typeCodeSeen = new Set<string>()
+    for (let j = 0; j < variant.attributes.length; j += 1) {
+      const attr = variant.attributes[j]
+      const attrNo = j + 1
+      const code = attr.type_code.trim().toUpperCase()
+      const value = attr.value.trim()
+      if (!code) return `Variant #${variantNo}, attribute #${attrNo}: type code is required.`
+      if (!TYPE_CODE_REGEX.test(code)) {
+        return `Variant #${variantNo}, attribute #${attrNo}: type code must match A-Z, 0-9, _.`
+      }
+      if (typeCodeSeen.has(code)) {
+        return `Variant #${variantNo}: duplicate type code "${code}" in one variant.`
+      }
+      typeCodeSeen.add(code)
+      if (!value) return `Variant #${variantNo}, attribute #${attrNo}: value is required.`
+    }
+  }
+
+  return null
+}
+
+function buildVariantPayload(variants: ProductVariantDraft[]) {
+  return variants.map((variant) => ({
+    name: variant.name.trim(),
+    sku: variant.sku.trim(),
+    barcode: variant.barcode.trim() || undefined,
+    unit: variant.unit,
+    cost_price: variant.cost_price,
+    selling_price: variant.selling_price,
+    is_active: variant.is_active,
+    attributes: Object.fromEntries(
+      variant.attributes.map((attr) => [attr.type_code.trim().toUpperCase(), attr.value.trim()]),
+    ),
+  }))
+}
+
 export function ProductsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
+  const [variants, setVariants] = useState<ProductVariantDraft[]>([])
+  const [variantError, setVariantError] = useState<string | null>(null)
 
   const categoriesQuery = useCategories()
   const productsQuery = useProducts({ page, page_size: PAGE_SIZE, search: search || undefined })
@@ -55,6 +158,8 @@ export function ProductsPage() {
   const updateMutation = useUpdateProduct()
   const deleteMutation = useDeleteProduct()
   const crudModal = useCrudModal<Product>()
+  const confirm = useConfirmDialog()
+  const toast = useToast()
 
   const flatCategories = useMemo(() => {
     if (!categoriesQuery.data) return []
@@ -68,16 +173,22 @@ export function ProductsPage() {
 
   function openCreateModal() {
     form.reset(defaultFormValues)
+    setVariants([])
+    setVariantError(null)
     crudModal.openCreate()
   }
 
   function resetForm() {
     form.reset(defaultFormValues)
+    setVariants([])
+    setVariantError(null)
     crudModal.close()
   }
 
   function editProduct(product: Product) {
     crudModal.openEdit(product)
+    setVariants([])
+    setVariantError(null)
     form.reset({
       name: product.name,
       sku: product.sku,
@@ -104,6 +215,13 @@ export function ProductsPage() {
   }, [crudModal, form, searchParams, setSearchParams])
 
   async function submit(values: ProductFormValues) {
+    const variantValidationError = validateVariantDraft(variants)
+    if (variantValidationError) {
+      setVariantError(variantValidationError)
+      return
+    }
+    setVariantError(null)
+
     const payload = {
       name: values.name.trim(),
       sku: values.sku?.trim() || undefined,
@@ -125,16 +243,31 @@ export function ProductsPage() {
           category_id: values.category_id ? values.category_id : null,
         },
       })
+      toast.success('Product updated')
     } else {
       await createMutation.mutateAsync(payload)
+      toast.success('Product created')
+    }
+
+    if (variants.length > 0) {
+      const variantPayload = buildVariantPayload(variants)
+      localStorage.setItem('product_variants_draft_payload', JSON.stringify(variantPayload))
+      toast.info('Variant draft saved for BE API integration')
     }
 
     resetForm()
   }
 
   async function removeProduct(product: Product) {
-    if (!window.confirm(`Delete product "${product.name}"?`)) return
+    const ok = await confirm({
+      title: 'Delete product',
+      description: `Delete "${product.name}"? This action cannot be undone.`,
+      confirmLabel: 'Delete',
+      variant: 'danger',
+    })
+    if (!ok) return
     await deleteMutation.mutateAsync(product.id)
+    toast.success('Product deleted')
     if (crudModal.editingItem?.id === product.id) {
       resetForm()
     }
@@ -275,6 +408,273 @@ export function ProductsPage() {
           <div className="space-y-1 lg:col-span-3">
             <label className="text-sm font-medium text-navy-800">Description</label>
             <Textarea {...form.register('description')} placeholder="Product notes..." />
+          </div>
+
+          <div className="space-y-3 lg:col-span-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold text-navy-900">Variant Builder (Type Code)</p>
+                <p className="text-xs text-navy-600">
+                  Build flexible variants using code-value attributes (e.g. SIZE/L, COLOR/RED).
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setVariants((prev) => [...prev, newVariant()])
+                  setVariantError(null)
+                }}
+              >
+                <Plus className="mr-1 h-3.5 w-3.5" />
+                Add Variant
+              </Button>
+            </div>
+
+            {variants.length === 0 ? (
+              <div className="rounded-md border border-dashed border-navy-300 bg-navy-50 p-3 text-xs text-navy-600">
+                No variants added. Base product SKU flow will be used.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {variants.map((variant, index) => (
+                  <div key={variant.id} className="rounded-md border border-navy-200 bg-navy-50 p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-navy-900">Variant #{index + 1}</p>
+                      <Button
+                        type="button"
+                        variant="danger"
+                        size="sm"
+                        onClick={() => {
+                          setVariants((prev) => prev.filter((item) => item.id !== variant.id))
+                        }}
+                      >
+                        <Trash2 className="mr-1 h-3.5 w-3.5" />
+                        Remove
+                      </Button>
+                    </div>
+
+                    <div className="grid gap-3 lg:grid-cols-3">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-navy-700">Variant Name</label>
+                        <Input
+                          value={variant.name}
+                          onChange={(event) => {
+                            const value = event.target.value
+                            setVariants((prev) =>
+                              prev.map((item) =>
+                                item.id === variant.id ? { ...item, name: value } : item,
+                              ),
+                            )
+                          }}
+                          placeholder="S / Red"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-navy-700">Variant SKU</label>
+                        <Input
+                          value={variant.sku}
+                          onChange={(event) => {
+                            const value = event.target.value
+                            setVariants((prev) =>
+                              prev.map((item) =>
+                                item.id === variant.id ? { ...item, sku: value } : item,
+                              ),
+                            )
+                          }}
+                          placeholder="PRD-APPLE-RED-L"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-navy-700">Barcode</label>
+                        <Input
+                          value={variant.barcode}
+                          onChange={(event) => {
+                            const value = event.target.value
+                            setVariants((prev) =>
+                              prev.map((item) =>
+                                item.id === variant.id ? { ...item, barcode: value } : item,
+                              ),
+                            )
+                          }}
+                          placeholder="8938505972042"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-navy-700">Unit</label>
+                        <Select
+                          value={variant.unit}
+                          onChange={(event) => {
+                            const value = event.target.value as ProductFormValues['unit']
+                            setVariants((prev) =>
+                              prev.map((item) =>
+                                item.id === variant.id ? { ...item, unit: value } : item,
+                              ),
+                            )
+                          }}
+                        >
+                          {PRODUCT_UNITS.map((unit) => (
+                            <option key={unit} value={unit}>
+                              {unit}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-navy-700">Cost Price</label>
+                        <Input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={variant.cost_price}
+                          onChange={(event) => {
+                            const value = Number(event.target.value || 0)
+                            setVariants((prev) =>
+                              prev.map((item) =>
+                                item.id === variant.id ? { ...item, cost_price: value } : item,
+                              ),
+                            )
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-navy-700">Selling Price</label>
+                        <Input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={variant.selling_price}
+                          onChange={(event) => {
+                            const value = Number(event.target.value || 0)
+                            setVariants((prev) =>
+                              prev.map((item) =>
+                                item.id === variant.id ? { ...item, selling_price: value } : item,
+                              ),
+                            )
+                          }}
+                        />
+                      </div>
+                      <div className="flex items-end">
+                        <label className="inline-flex items-center gap-2 text-xs font-medium text-navy-700">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-primary-500"
+                            checked={variant.is_active}
+                            onChange={(event) => {
+                              const checked = event.target.checked
+                              setVariants((prev) =>
+                                prev.map((item) =>
+                                  item.id === variant.id ? { ...item, is_active: checked } : item,
+                                ),
+                              )
+                            }}
+                          />
+                          Active variant
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 space-y-2 rounded-md border border-navy-200 bg-white p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold uppercase tracking-[0.08em] text-navy-600">
+                          Attributes
+                        </p>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setVariants((prev) =>
+                              prev.map((item) =>
+                                item.id === variant.id
+                                  ? {
+                                      ...item,
+                                      attributes: [
+                                        ...item.attributes,
+                                        { id: createId(), type_code: '', value: '' },
+                                      ],
+                                    }
+                                  : item,
+                              ),
+                            )
+                          }}
+                        >
+                          <Plus className="mr-1 h-3.5 w-3.5" />
+                          Add Attribute
+                        </Button>
+                      </div>
+
+                      {variant.attributes.map((attribute) => (
+                        <div key={attribute.id} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                          <Input
+                            value={attribute.type_code}
+                            placeholder="TYPE_CODE (e.g. SIZE)"
+                            onChange={(event) => {
+                              const value = event.target.value.toUpperCase()
+                              setVariants((prev) =>
+                                prev.map((item) =>
+                                  item.id === variant.id
+                                    ? {
+                                        ...item,
+                                        attributes: item.attributes.map((attr) =>
+                                          attr.id === attribute.id ? { ...attr, type_code: value } : attr,
+                                        ),
+                                      }
+                                    : item,
+                                ),
+                              )
+                            }}
+                          />
+                          <Input
+                            value={attribute.value}
+                            placeholder="Value (e.g. L)"
+                            onChange={(event) => {
+                              const value = event.target.value
+                              setVariants((prev) =>
+                                prev.map((item) =>
+                                  item.id === variant.id
+                                    ? {
+                                        ...item,
+                                        attributes: item.attributes.map((attr) =>
+                                          attr.id === attribute.id ? { ...attr, value } : attr,
+                                        ),
+                                      }
+                                    : item,
+                                ),
+                              )
+                            }}
+                          />
+                          <Button
+                            type="button"
+                            variant="danger"
+                            size="sm"
+                            onClick={() => {
+                              setVariants((prev) =>
+                                prev.map((item) =>
+                                  item.id === variant.id
+                                    ? {
+                                        ...item,
+                                        attributes: item.attributes.filter((attr) => attr.id !== attribute.id),
+                                      }
+                                    : item,
+                                ),
+                              )
+                            }}
+                            disabled={variant.attributes.length <= 1}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {variantError ? <p className="text-xs text-danger">{variantError}</p> : null}
           </div>
 
           <div className="lg:col-span-3">

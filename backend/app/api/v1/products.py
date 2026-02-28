@@ -9,8 +9,10 @@ from app.core.dependencies import require_permission
 from app.models.user import User
 from app.schemas.product import ProductCreate, ProductUpdate
 from app.schemas.supplier import ProductSupplierLink
+from app.schemas.variant import VariantCreate, VariantUpdate
 from app.services.product_service import ProductService
 from app.services.supplier_service import SupplierService
+from app.services.variant_service import VariantService
 from app.utils.responses import success_response
 
 router = APIRouter(prefix="/products", tags=["Products"])
@@ -60,12 +62,23 @@ async def export_products(
 @router.get("/{id}", status_code=status.HTTP_200_OK)
 async def get_product(
     id: uuid.UUID,
+    include: Optional[str] = Query(
+        default=None,
+        description="Comma-separated extras: variants, variant_schema",
+    ),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_permission("products:read")),
 ):
-    """Get a single product with category info."""
+    """
+    Get a single product with category info.
+
+    Use `?include=variants,variant_schema` to also receive:
+    - **variants** — all active variants for this product
+    - **variant_schema** — dynamic form schema (active types + allowed select values)
+    """
     svc = ProductService(db)
-    data = await svc.get_by_id(id)
+    include_set = {s.strip() for s in include.split(",")} if include else None
+    data = await svc.get_by_id(id, include=include_set)
     return success_response(data, "Product retrieved")
 
 
@@ -151,3 +164,58 @@ async def unlink_supplier(
     svc = SupplierService(db)
     await svc.unlink_supplier(id, supplier_id)
     return success_response(None, "Supplier unlinked from product")
+
+
+# ── Product Variants ──────────────────────────────────────────────────────────
+
+@router.get("/{id}/variants", status_code=status.HTTP_200_OK)
+async def list_variants(
+    id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_permission("products:read")),
+):
+    """List all variants for a product."""
+    svc = VariantService(db)
+    return await svc.list_for_product(id)
+
+
+@router.post("/{id}/variants", status_code=status.HTTP_201_CREATED)
+async def create_variant(
+    id: uuid.UUID,
+    body: VariantCreate,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_permission("products:write")),
+):
+    """
+    Create a variant for a product.
+    - SKU is auto-generated ({parent_sku}-{XXXX}) if not provided.
+    - An Inventory row (quantity=0) is automatically created for the variant.
+    """
+    svc = VariantService(db)
+    return await svc.create(id, body)
+
+
+@router.patch("/{id}/variants/{variant_id}", status_code=status.HTTP_200_OK)
+async def update_variant(
+    id: uuid.UUID,
+    variant_id: uuid.UUID,
+    body: VariantUpdate,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_permission("products:write")),
+):
+    """Partially update a variant. Only provided fields are changed."""
+    svc = VariantService(db)
+    return await svc.update(id, variant_id, body)
+
+
+@router.delete("/{id}/variants/{variant_id}", status_code=status.HTTP_200_OK)
+async def delete_variant(
+    id: uuid.UUID,
+    variant_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_permission("products:delete")),
+):
+    """Soft-delete a variant."""
+    svc = VariantService(db)
+    await svc.soft_delete(id, variant_id)
+    return success_response(None, "Variant deleted")

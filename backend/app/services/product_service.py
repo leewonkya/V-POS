@@ -18,7 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.product import Product
 from app.repositories.category_repo import CategoryRepository
 from app.repositories.product_repo import ProductRepository
+from app.repositories.variant_repo import VariantRepository
+from app.repositories.variant_type_repo import VariantTypeRepository
 from app.schemas.product import ProductCreate, ProductUpdate
+from app.services.variant_type_service import build_variant_schema
 from app.utils.exceptions import ConflictException, NotFoundException
 from app.utils.responses import paginated_response
 
@@ -93,11 +96,49 @@ class ProductService:
 
     # ── Get by ID ─────────────────────────────────────────────────────────────
 
-    async def get_by_id(self, id: uuid.UUID) -> dict[str, Any]:
+    async def get_by_id(
+        self,
+        id: uuid.UUID,
+        include: set[str] | None = None,
+    ) -> dict[str, Any]:
+        """
+        Fetch a single product.
+
+        include can contain:
+          "variants"       — append variants[] array
+          "variant_schema" — append variant_schema[] (active types + allowed values)
+        """
         product = await self.repo.get_by_id_with_category(id)
         if not product:
             raise NotFoundException("Product not found")
-        return _serialize(product)
+        data = _serialize(product)
+
+        if include:
+            variant_repo = VariantRepository(self.db)
+            type_repo = VariantTypeRepository(self.db)
+
+            if "variants" in include:
+                variants = await variant_repo.get_by_product(id)
+                data["variants"] = [
+                    {
+                        "id": str(v.id),
+                        "name": v.name,
+                        "sku": v.sku,
+                        "barcode": v.barcode,
+                        "attributes": v.attributes,
+                        "cost_price": str(v.cost_price) if v.cost_price is not None else None,
+                        "selling_price": str(v.selling_price) if v.selling_price is not None else None,
+                        "unit": v.unit,
+                        "is_active": v.is_active,
+                    }
+                    for v in variants
+                ]
+
+            if "variant_schema" in include:
+                active_types = list(await type_repo.list_active())
+                data["variant_schema"] = build_variant_schema(active_types)
+
+        return data
 
     # ── Create ────────────────────────────────────────────────────────────────
 

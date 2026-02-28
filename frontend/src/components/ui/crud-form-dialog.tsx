@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import {
+  useCallback,
   useEffect,
   type FormEventHandler,
   type ReactNode,
@@ -44,18 +45,22 @@ export function CrudFormDialog({
   onSubmit,
   children,
 }: CrudFormDialogProps) {
+  const closeDialog = useCallback(() => {
+    onOpenChange(false)
+  }, [onOpenChange])
+
   useEffect(() => {
     if (!open) return
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
-        onOpenChange(false)
+        closeDialog()
       }
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [open, onOpenChange])
+  }, [closeDialog, open])
 
   if (!open) return null
 
@@ -65,7 +70,7 @@ export function CrudFormDialog({
         type="button"
         aria-label="Close dialog overlay"
         className="absolute inset-0 bg-navy-900/40 backdrop-blur-[1px]"
-        onClick={() => onOpenChange(false)}
+        onClick={closeDialog}
       />
 
       <div
@@ -85,7 +90,7 @@ export function CrudFormDialog({
             type="button"
             variant="ghost"
             size="icon"
-            onClick={() => onOpenChange(false)}
+            onClick={closeDialog}
             className="h-9 w-9 shrink-0"
             aria-label="Close dialog"
           >
@@ -98,7 +103,7 @@ export function CrudFormDialog({
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-navy-200 px-5 py-4">
             {error ? <p className="text-sm text-danger">{error}</p> : <span />}
             <div className="flex items-center gap-2">
-              <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="secondary" onClick={closeDialog}>
                 {cancelLabel}
               </Button>
               <Button type="submit" disabled={isSubmitting}>
@@ -113,4 +118,3 @@ export function CrudFormDialog({
 
   return createPortal(modal, document.body)
 }
-

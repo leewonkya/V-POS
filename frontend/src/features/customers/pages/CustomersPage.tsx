@@ -28,7 +28,9 @@ import {
   customerFormSchema,
   type CustomerFormValues,
 } from '@/features/customers/validators'
+import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { useCrudModal } from '@/hooks/useCrudModal'
+import { useToast } from '@/hooks/useToast'
 import { formatCurrencyVND, getApiErrorMessage } from '@/lib/utils'
 
 const PAGE_SIZE = 10
@@ -64,6 +66,8 @@ export function CustomersPage() {
   const createMutation = useCreateCustomer()
   const updateMutation = useUpdateCustomer()
   const deleteMutation = useDeleteCustomer()
+  const confirm = useConfirmDialog()
+  const toast = useToast()
 
   const form = useForm<CustomerFormValues>({
     resolver: zodResolver(customerFormSchema),
@@ -116,8 +120,10 @@ export function CustomersPage() {
         id: crudModal.editingItem.id,
         payload: updatePayload,
       })
+      toast.success('Customer updated')
     } else {
       await createMutation.mutateAsync(normalized)
+      toast.success('Customer created')
     }
 
     resetForm()
@@ -125,8 +131,15 @@ export function CustomersPage() {
 
   async function removeCustomer(customer: Customer) {
     if (customer.is_guest) return
-    if (!window.confirm(`Delete customer "${customer.name}"?`)) return
+    const ok = await confirm({
+      title: 'Delete customer',
+      description: `Delete "${customer.name}"? This action cannot be undone.`,
+      confirmLabel: 'Delete',
+      variant: 'danger',
+    })
+    if (!ok) return
     await deleteMutation.mutateAsync(customer.id)
+    toast.success('Customer deleted')
     if (crudModal.editingItem?.id === customer.id) {
       resetForm()
     }
@@ -367,4 +380,3 @@ export function CustomersPage() {
     </div>
   )
 }
-

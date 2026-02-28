@@ -62,11 +62,19 @@ REF_PURCHASE_ORDER = "PURCHASE_ORDER"  # reference_id → future purchase_orders
 
 class Inventory(BaseModel):
     """
-    Current stock level for a product (one-to-one with Product).
+    Current stock level for a product or product variant.
+
+    One row per (product_id, variant_id) pair:
+      - variant_id IS NULL  → base product stock
+      - variant_id IS NOT NULL → variant-specific stock
+
+    Uniqueness is enforced by two partial indexes (see migration 007):
+      UNIQUE (product_id) WHERE variant_id IS NULL
+      UNIQUE (variant_id) WHERE variant_id IS NOT NULL
 
     Business rules (enforced at service layer):
       - quantity must never go below 0
-      - auto-created with quantity=0 when a product is created
+      - auto-created with quantity=0 when a product/variant is created
       - is_low_stock flag: quantity <= low_stock_threshold
       - last_adjusted_at updated on every stock change
     """
@@ -77,7 +85,12 @@ class Inventory(BaseModel):
         UUID(as_uuid=True),
         ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
-        unique=True,
+        index=True,
+    )
+    variant_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("product_variants.id", ondelete="CASCADE"),
+        nullable=True,
         index=True,
     )
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -87,7 +100,16 @@ class Inventory(BaseModel):
     )
 
     # Relationships
-    product: Mapped["Product"] = relationship("Product", back_populates="inventory")  # type: ignore[name-defined]
+    product: Mapped["Product"] = relationship(  # type: ignore[name-defined]
+        "Product",
+        back_populates="inventories",
+        foreign_keys=[product_id],
+    )
+    variant: Mapped[Optional["ProductVariant"]] = relationship(  # type: ignore[name-defined]
+        "ProductVariant",
+        back_populates="inventories",
+        foreign_keys=[variant_id],
+    )
     adjustments: Mapped[list["StockAdjustment"]] = relationship(
         "StockAdjustment",
         back_populates="inventory",
@@ -125,6 +147,12 @@ class StockAdjustment(Base):
         UUID(as_uuid=True),
         ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
+    )
+    variant_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("product_variants.id", ondelete="SET NULL"),
+        nullable=True,
         index=True,
     )
     inventory_id: Mapped[uuid.UUID] = mapped_column(

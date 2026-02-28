@@ -40,8 +40,10 @@ def _serialize(inv: Inventory) -> dict[str, Any]:
     return {
         "id": str(inv.id),
         "product_id": str(inv.product_id),
+        "variant_id": str(inv.variant_id) if inv.variant_id else None,
         "product_name": inv.product.name if inv.product else "",
         "product_sku": inv.product.sku if inv.product else "",
+        "variant_name": inv.variant.name if inv.variant else None,
         "quantity": inv.quantity,
         "low_stock_threshold": inv.low_stock_threshold,
         "is_low_stock": inv.is_low_stock,
@@ -54,6 +56,7 @@ def _serialize_adjustment(adj: Any) -> dict[str, Any]:
     return {
         "id": str(adj.id),
         "product_id": str(adj.product_id),
+        "variant_id": str(adj.variant_id) if adj.variant_id else None,
         "adjustment_type": adj.adjustment_type,
         "quantity": adj.quantity,           # signed delta
         "quantity_before": adj.quantity_before,
@@ -117,8 +120,12 @@ class InventoryService:
 
     # ── Single product stock ───────────────────────────────────────────────────
 
-    async def get_by_product(self, product_id: uuid.UUID) -> dict[str, Any]:
-        inv = await self.inv_repo.get_by_product_id(product_id)
+    async def get_by_product(
+        self,
+        product_id: uuid.UUID,
+        variant_id: Optional[uuid.UUID] = None,
+    ) -> dict[str, Any]:
+        inv = await self.inv_repo.get_by_product_id(product_id, variant_id)
         if not inv:
             raise NotFoundException("Inventory record not found for this product")
         return _serialize(inv)
@@ -157,7 +164,7 @@ class InventoryService:
           DISPOSAL, SUPPLIER_RETURN          → OUTBOUND (stock deducted)
           ADJUSTMENT                         → signed quantity (validated by schema)
         """
-        inv = await self.inv_repo.get_by_product_id(data.product_id)
+        inv = await self.inv_repo.get_by_product_id(data.product_id, None)
         if not inv:
             raise NotFoundException("Inventory record not found for this product")
 
@@ -243,17 +250,21 @@ class InventoryService:
     # ── Internal: called by ProductService on product creation ────────────────
 
     @staticmethod
-    async def ensure_inventory(product_id: uuid.UUID, db: AsyncSession) -> Inventory:
+    async def ensure_inventory(
+        product_id: uuid.UUID,
+        db: AsyncSession,
+        variant_id: Optional[uuid.UUID] = None,
+    ) -> Inventory:
         """
-        Create an Inventory row for a new product (quantity=0).
-        Called inside the same DB transaction as product creation.
+        Create an Inventory row for a new product or variant (quantity=0).
+        Called inside the same DB transaction as product/variant creation.
         Idempotent — returns existing row if already present.
         """
         inv_repo = InventoryRepository(db)
-        existing = await inv_repo.get_by_product_id(product_id)
+        existing = await inv_repo.get_by_product_id(product_id, variant_id)
         if existing:
             return existing
-        return await inv_repo.create({"product_id": product_id})
+        return await inv_repo.create({"product_id": product_id, "variant_id": variant_id})
 
     # ── Internal: called by ReceiptService (SALE) ─────────────────────────────
 
@@ -264,13 +275,14 @@ class InventoryService:
         actor_id: uuid.UUID,
         reference_id: Optional[uuid.UUID] = None,
         reason: str = "POS sale",
+        variant_id: Optional[uuid.UUID] = None,
     ) -> None:
         """
         Deduct stock when a sale is confirmed.
         Creates a SALE adjustment linked to the receipt.
         Raises BadRequestException if stock is insufficient.
         """
-        inv = await self.inv_repo.get_by_product_id(product_id)
+        inv = await self.inv_repo.get_by_product_id(product_id, variant_id)
         if not inv:
             raise NotFoundException(f"No inventory record for product {product_id}")
         if inv.quantity < quantity:
@@ -284,6 +296,7 @@ class InventoryService:
 
         await self.adj_repo.create(
             product_id=product_id,
+            variant_id=variant_id,
             inventory_id=inv.id,
             adjustment_type="SALE",
             quantity=-quantity,             # signed delta
@@ -304,12 +317,13 @@ class InventoryService:
         actor_id: uuid.UUID,
         reference_id: Optional[uuid.UUID] = None,
         reason: str = "Refund — stock restored",
+        variant_id: Optional[uuid.UUID] = None,
     ) -> None:
         """
         Restore stock when a sale is refunded.
         Creates a SALE_REFUND adjustment linked to the receipt.
         """
-        inv = await self.inv_repo.get_by_product_id(product_id)
+        inv = await self.inv_repo.get_by_product_id(product_id, variant_id)
         if not inv:
             raise NotFoundException(f"No inventory record for product {product_id}")
 
@@ -318,6 +332,7 @@ class InventoryService:
 
         await self.adj_repo.create(
             product_id=product_id,
+            variant_id=variant_id,
             inventory_id=inv.id,
             adjustment_type="SALE_REFUND",
             quantity=quantity,              # signed delta (positive = restoring)

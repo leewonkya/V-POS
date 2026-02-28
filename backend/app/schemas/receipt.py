@@ -21,6 +21,10 @@ class SaleItemIn(BaseModel):
     """One line item in a sale."""
 
     product_id: UUID
+    variant_id: Optional[UUID] = Field(
+        default=None,
+        description="Variant ID — omit for base product, provide for a specific variant",
+    )
     quantity: int = Field(..., ge=1)
     discount: Decimal = Field(
         default=Decimal("0.00"), ge=0,

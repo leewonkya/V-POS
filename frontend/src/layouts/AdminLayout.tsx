@@ -6,6 +6,7 @@ import {
   CircleUserRound,
   ClipboardList,
   LayoutDashboard,
+  LogOut,
   Menu,
   MoonStar,
   Search,
@@ -18,10 +19,13 @@ import {
   X,
 } from 'lucide-react'
 import { useMemo, type ComponentType } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
+import { useLogout } from '@/features/auth/api/auth-api'
+import { useToast } from '@/hooks/useToast'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 import { useUiStore } from '@/stores/ui-store'
 
 type NavItem = {
@@ -128,11 +132,31 @@ export function AdminLayout() {
   const sidebarOpen = useUiStore((state) => state.sidebarOpen)
   const toggleSidebar = useUiStore((state) => state.toggleSidebar)
   const closeSidebar = useUiStore((state) => state.closeSidebar)
+  const user = useAuthStore((state) => state.user)
+  const refreshToken = useAuthStore((state) => state.refreshToken)
+  const clearSession = useAuthStore((state) => state.clearSession)
+  const logoutMutation = useLogout()
+  const toast = useToast()
+  const navigate = useNavigate()
   const location = useLocation()
   const now = useMemo(() => new Date().toLocaleDateString('en-US'), [])
   const pageMeta = useMemo(() => {
     return pageMetaByPath[location.pathname] ?? pageMetaByPath['/']
   }, [location.pathname])
+
+  async function onLogout() {
+    try {
+      if (refreshToken) {
+        await logoutMutation.mutateAsync({ refresh_token: refreshToken })
+      }
+    } catch {
+      // Ignore network/API logout failures and clear local session anyway.
+    } finally {
+      clearSession()
+      toast.info('Signed out')
+      navigate('/login', { replace: true })
+    }
+  }
 
   return (
     <div className="min-h-screen overflow-x-clip">
@@ -200,10 +224,25 @@ export function AdminLayout() {
                   <CircleUserRound className="h-5 w-5" />
                 </div>
                 <div className="hidden pr-1 lg:block">
-                  <p className="text-xs font-semibold leading-none text-navy-900">Admin</p>
-                  <p className="text-[10px] leading-none text-navy-600">Store Owner</p>
+                  <p className="text-xs font-semibold leading-none text-navy-900">
+                    {user?.full_name || user?.username || 'Admin'}
+                  </p>
+                  <p className="text-[10px] leading-none text-navy-600">
+                    {user?.role?.name || 'Store Owner'}
+                  </p>
                 </div>
               </div>
+              <Button
+                type="button"
+                aria-label="Logout"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                onClick={async () => onLogout()}
+                disabled={logoutMutation.isPending}
+              >
+                <LogOut className="h-4 w-4" />
+              </Button>
             </div>
 
             <div className="flex items-center gap-2 md:hidden">
@@ -212,6 +251,9 @@ export function AdminLayout() {
               </Button>
               <Button aria-label="Notifications" variant="ghost" size="icon">
                 <Bell className="h-4 w-4" />
+              </Button>
+              <Button aria-label="Logout" variant="ghost" size="icon" onClick={async () => onLogout()}>
+                <LogOut className="h-4 w-4" />
               </Button>
             </div>
           </header>

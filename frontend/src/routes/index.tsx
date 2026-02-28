@@ -3,6 +3,7 @@ import { createBrowserRouter } from 'react-router-dom'
 
 import { AdminLayout } from '@/layouts/AdminLayout'
 import { NotFoundPage } from '@/routes/NotFoundPage'
+import { RequireAuth } from '@/routes/RequireAuth'
 
 const AdminDashboardPage = lazy(async () => {
   const module = await import('@/features/dashboard/pages/AdminDashboardPage')
@@ -29,6 +30,11 @@ const CustomersPage = lazy(async () => {
   return { default: module.CustomersPage }
 })
 
+const LoginPage = lazy(async () => {
+  const module = await import('@/features/auth/pages/LoginPage')
+  return { default: module.LoginPage }
+})
+
 function routeFallback(label: string) {
   return (
     <div className="mx-4 rounded-3xl border border-navy-200 bg-white p-8 text-navy-600">
@@ -43,14 +49,24 @@ function withSuspense(element: ReactElement, label: string) {
 
 export const router = createBrowserRouter([
   {
-    path: '/',
-    element: <AdminLayout />,
+    path: '/login',
+    element: withSuspense(<LoginPage />, 'login'),
+    errorElement: <NotFoundPage />,
+  },
+  {
+    element: <RequireAuth />,
     children: [
-      { index: true, element: withSuspense(<AdminDashboardPage />, 'dashboard') },
-      { path: 'categories', element: withSuspense(<CategoriesPage />, 'categories') },
-      { path: 'products', element: withSuspense(<ProductsPage />, 'products') },
-      { path: 'suppliers', element: withSuspense(<SuppliersPage />, 'suppliers') },
-      { path: 'customers', element: withSuspense(<CustomersPage />, 'customers') },
+      {
+        path: '/',
+        element: <AdminLayout />,
+        children: [
+          { index: true, element: withSuspense(<AdminDashboardPage />, 'dashboard') },
+          { path: 'categories', element: withSuspense(<CategoriesPage />, 'categories') },
+          { path: 'products', element: withSuspense(<ProductsPage />, 'products') },
+          { path: 'suppliers', element: withSuspense(<SuppliersPage />, 'suppliers') },
+          { path: 'customers', element: withSuspense(<CustomersPage />, 'customers') },
+        ],
+      },
     ],
     errorElement: <NotFoundPage />,
   },

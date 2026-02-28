@@ -22,15 +22,30 @@ class InventoryRepository(BaseRepository[Inventory]):
 
     # ── Lookups ───────────────────────────────────────────────────────────────
 
-    async def get_by_product_id(self, product_id: uuid.UUID) -> Optional[Inventory]:
-        """Fetch the inventory row for a product (with product eager-loaded)."""
-        result = await self.db.execute(
-            select(Inventory)
-            .where(
-                Inventory.product_id == product_id,
+    async def get_by_product_id(
+        self,
+        product_id: uuid.UUID,
+        variant_id: Optional[uuid.UUID] = None,
+    ) -> Optional[Inventory]:
+        """
+        Fetch the inventory row for a product or a specific variant.
+
+        - variant_id=None  → base product stock (variant_id IS NULL)
+        - variant_id=<id>  → variant-specific stock row
+        """
+        if variant_id is not None:
+            q = select(Inventory).where(
+                Inventory.variant_id == variant_id,
                 Inventory.is_deleted.is_(False),
             )
-            .options(selectinload(Inventory.product))
+        else:
+            q = select(Inventory).where(
+                Inventory.product_id == product_id,
+                Inventory.variant_id.is_(None),
+                Inventory.is_deleted.is_(False),
+            )
+        result = await self.db.execute(
+            q.options(selectinload(Inventory.product), selectinload(Inventory.variant))
         )
         return result.scalar_one_or_none()
 
@@ -38,7 +53,7 @@ class InventoryRepository(BaseRepository[Inventory]):
         result = await self.db.execute(
             select(Inventory)
             .where(Inventory.id == id, Inventory.is_deleted.is_(False))
-            .options(selectinload(Inventory.product))
+            .options(selectinload(Inventory.product), selectinload(Inventory.variant))
         )
         return result.scalar_one_or_none()
 
@@ -62,7 +77,7 @@ class InventoryRepository(BaseRepository[Inventory]):
                 Inventory.is_deleted.is_(False),
                 Product.is_deleted.is_(False),
             )
-            .options(selectinload(Inventory.product))
+            .options(selectinload(Inventory.product), selectinload(Inventory.variant))
         )
 
         if low_stock_only:
@@ -117,12 +132,14 @@ class StockAdjustmentRepository:
         quantity_before: int,
         quantity_after: int,
         created_by: uuid.UUID,
+        variant_id: Optional[uuid.UUID] = None,
         reason: Optional[str] = None,
         reference_type: Optional[str] = None,
         reference_id: Optional[uuid.UUID] = None,
     ) -> StockAdjustment:
         record = StockAdjustment(
             product_id=product_id,
+            variant_id=variant_id,
             inventory_id=inventory_id,
             adjustment_type=adjustment_type,
             quantity=quantity,

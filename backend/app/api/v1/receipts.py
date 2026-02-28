@@ -1,7 +1,8 @@
 import uuid
+from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -14,6 +15,52 @@ from app.utils.responses import success_response
 router = APIRouter(prefix="/receipts", tags=["Receipts"])
 
 
+@router.get("/daily-summary", status_code=status.HTTP_200_OK)
+async def daily_summary(
+    date: Optional[datetime] = Query(
+        default=None,
+        description="UTC date to summarise (ISO 8601). Defaults to today.",
+    ),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_permission("receipts:read")),
+):
+    """
+    Sales summary for a single day.
+
+    Returns total revenue, receipt count, average receipt value,
+    refund count, and a breakdown by payment method.
+    """
+    svc = ReceiptService(db)
+    data = await svc.daily_summary(date)
+    return success_response(data, "Daily summary retrieved")
+
+
+@router.get("/export", status_code=status.HTTP_200_OK)
+async def export_receipts(
+    customer_id: Optional[uuid.UUID] = Query(default=None),
+    payment_status: Optional[str] = Query(default=None, description="PENDING | PAID | REFUNDED"),
+    payment_method: Optional[str] = Query(default=None, description="CASH | CARD | TRANSFER | MIXED"),
+    date_from: Optional[datetime] = Query(default=None, description="Filter from this UTC datetime"),
+    date_to: Optional[datetime] = Query(default=None, description="Filter up to this UTC datetime"),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_permission("receipts:read")),
+):
+    """Export filtered receipts as a CSV file."""
+    svc = ReceiptService(db)
+    csv_content = await svc.export_csv(
+        customer_id=customer_id,
+        payment_status=payment_status,
+        payment_method=payment_method,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    return Response(
+        content=csv_content,
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=receipts.csv"},
+    )
+
+
 @router.get("", status_code=status.HTTP_200_OK)
 async def list_receipts(
     page: int = Query(default=1, ge=1),
@@ -22,6 +69,8 @@ async def list_receipts(
     customer_id: Optional[uuid.UUID] = Query(default=None),
     payment_status: Optional[str] = Query(default=None, description="PENDING | PAID | REFUNDED"),
     payment_method: Optional[str] = Query(default=None, description="CASH | CARD | TRANSFER | MIXED"),
+    date_from: Optional[datetime] = Query(default=None, description="Filter from this UTC datetime"),
+    date_to: Optional[datetime] = Query(default=None, description="Filter up to this UTC datetime"),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(require_permission("receipts:read")),
 ):
@@ -34,6 +83,8 @@ async def list_receipts(
         payment_status=payment_status,
         payment_method=payment_method,
         search=search,
+        date_from=date_from,
+        date_to=date_to,
     )
 
 

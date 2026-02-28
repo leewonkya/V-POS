@@ -143,9 +143,16 @@ class ReceiptItem(Base):
         nullable=True,          # nullable so receipt survives product hard-delete
         index=True,
     )
+    variant_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("product_variants.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     # ── Product snapshots (immutable at sale time) ─────────────────────────────
     product_name: Mapped[str] = mapped_column(String(255), nullable=False)
     product_sku: Mapped[str] = mapped_column(String(100), nullable=False)
+    variant_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     discount: Mapped[Decimal] = mapped_column(

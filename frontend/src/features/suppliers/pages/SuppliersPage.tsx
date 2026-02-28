@@ -20,7 +20,9 @@ import {
   supplierFormSchema,
   type SupplierFormValues,
 } from '@/features/suppliers/validators'
+import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { useCrudModal } from '@/hooks/useCrudModal'
+import { useToast } from '@/hooks/useToast'
 import { getApiErrorMessage } from '@/lib/utils'
 
 const PAGE_SIZE = 10
@@ -44,6 +46,8 @@ export function SuppliersPage() {
   const createMutation = useCreateSupplier()
   const updateMutation = useUpdateSupplier()
   const deleteMutation = useDeleteSupplier()
+  const confirm = useConfirmDialog()
+  const toast = useToast()
 
   const form = useForm<SupplierFormValues>({
     resolver: zodResolver(supplierFormSchema),
@@ -90,16 +94,25 @@ export function SuppliersPage() {
           tax_code: values.tax_code ? values.tax_code : null,
         },
       })
+      toast.success('Supplier updated')
     } else {
       await createMutation.mutateAsync(payload)
+      toast.success('Supplier created')
     }
 
     resetForm()
   }
 
   async function removeSupplier(supplier: Supplier) {
-    if (!window.confirm(`Delete supplier "${supplier.name}"?`)) return
+    const ok = await confirm({
+      title: 'Delete supplier',
+      description: `Delete "${supplier.name}"? This action cannot be undone.`,
+      confirmLabel: 'Delete',
+      variant: 'danger',
+    })
+    if (!ok) return
     await deleteMutation.mutateAsync(supplier.id)
+    toast.success('Supplier deleted')
     if (crudModal.editingItem?.id === supplier.id) {
       resetForm()
     }
@@ -293,4 +306,3 @@ export function SuppliersPage() {
     </div>
   )
 }
-

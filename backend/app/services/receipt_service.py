@@ -25,8 +25,11 @@ Refund flow (full refund only)
 5.  Reverse customer spending + loyalty   (skipped for Guest)
 """
 
+import csv
+import io
 import math
 import uuid
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -36,6 +39,7 @@ from app.models.receipt import Receipt
 from app.repositories.customer_repo import LOYALTY_POINTS_PER_VND, CustomerRepository
 from app.repositories.inventory_repo import InventoryRepository
 from app.repositories.product_repo import ProductRepository
+from app.repositories.variant_repo import VariantRepository
 from app.repositories.receipt_repo import (
     PaymentTransactionRepository,
     ReceiptItemRepository,
@@ -57,8 +61,10 @@ def _serialize_item(item: Any) -> dict:
     return {
         "id": str(item.id),
         "product_id": str(item.product_id) if item.product_id else None,
+        "variant_id": str(item.variant_id) if item.variant_id else None,
         "product_name": item.product_name,
         "product_sku": item.product_sku,
+        "variant_name": item.variant_name,
         "unit_price": _fmt(item.unit_price),
         "quantity": item.quantity,
         "discount": _fmt(item.discount),
@@ -125,6 +131,7 @@ class ReceiptService:
         self.customer_repo = CustomerRepository(db)
         self.inv_repo = InventoryRepository(db)
         self.inv_svc = InventoryService(db)
+        self.variant_repo = VariantRepository(db)
 
     # ── List ──────────────────────────────────────────────────────────────────
 
@@ -136,6 +143,8 @@ class ReceiptService:
         payment_status: Optional[str] = None,
         payment_method: Optional[str] = None,
         search: Optional[str] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
     ) -> dict[str, Any]:
         rows, total = await self.receipt_repo.list_receipts(
             page=page,
@@ -144,6 +153,8 @@ class ReceiptService:
             payment_status=payment_status,
             payment_method=payment_method,
             search=search,
+            date_from=date_from,
+            date_to=date_to,
         )
         return paginated_response(
             data=[_serialize_list(r) for r in rows],
@@ -175,7 +186,7 @@ class ReceiptService:
             if not customer:
                 raise NotFoundException("Guest customer not found — run seed script")
 
-        # ── 2. Load products ───────────────────────────────────────────────────
+        # ── 2. Load products (and optionally variants) ─────────────────────────
         resolved: list[dict] = []
         for item in data.items:
             product = await self.product_repo.get_by_id(item.product_id)
@@ -183,7 +194,25 @@ class ReceiptService:
                 raise NotFoundException(f"Product {item.product_id} not found")
             if not product.is_active:
                 raise BadRequestException(f"Product '{product.name}' is inactive")
-            item_subtotal = product.selling_price * item.quantity - item.discount
+
+            variant = None
+            variant_name_snapshot: str | None = None
+            effective_price = product.selling_price
+
+            if item.variant_id:
+                variant = await self.variant_repo.get_by_id(item.variant_id)
+                if not variant:
+                    raise NotFoundException(f"Variant {item.variant_id} not found")
+                if variant.product_id != item.product_id:
+                    raise BadRequestException(
+                        f"Variant {item.variant_id} does not belong to product {item.product_id}"
+                    )
+                if not variant.is_active:
+                    raise BadRequestException(f"Variant '{variant.name}' is inactive")
+                effective_price = variant.selling_price or product.selling_price
+                variant_name_snapshot = variant.name
+
+            item_subtotal = effective_price * item.quantity - item.discount
             if item_subtotal < 0:
                 raise BadRequestException(
                     f"Item discount ({item.discount}) exceeds item total "
@@ -191,6 +220,9 @@ class ReceiptService:
                 )
             resolved.append({
                 "product": product,
+                "variant": variant,
+                "variant_name": variant_name_snapshot,
+                "effective_price": effective_price,
                 "quantity": item.quantity,
                 "discount": item.discount,
                 "subtotal": item_subtotal,
@@ -198,16 +230,20 @@ class ReceiptService:
 
         # ── 3. Pre-check ALL stock before writing anything ─────────────────────
         for r in resolved:
-            inv = await self.inv_repo.get_by_product_id(r["product"].id)
+            variant_id = r["variant"].id if r["variant"] else None
+            inv = await self.inv_repo.get_by_product_id(r["product"].id, variant_id)
             if not inv or inv.quantity < r["quantity"]:
                 available = inv.quantity if inv else 0
+                label = r["product"].name
+                if r["variant"]:
+                    label += f" / {r['variant'].name}"
                 raise BadRequestException(
-                    f"Insufficient stock for '{r['product'].name}'. "
+                    f"Insufficient stock for '{label}'. "
                     f"Available: {available}, requested: {r['quantity']}"
                 )
 
         # ── 4. Calculate totals ────────────────────────────────────────────────
-        subtotal = sum(r["subtotal"] for r in resolved)
+        subtotal = sum(r["subtotal"] for r in resolved)  # uses effective_price (variant-aware)
         final_amount = subtotal - data.discount_amount + data.tax_amount
         if final_amount < 0:
             raise BadRequestException("Order discount exceeds subtotal")
@@ -241,12 +277,15 @@ class ReceiptService:
         # ── 8. Create ReceiptItems ─────────────────────────────────────────────
         for r in resolved:
             product = r["product"]
+            variant = r["variant"]
             await self.item_repo.create({
                 "receipt_id": receipt.id,
                 "product_id": product.id,
+                "variant_id": variant.id if variant else None,
                 "product_name": product.name,
                 "product_sku": product.sku,
-                "unit_price": product.selling_price,
+                "variant_name": r["variant_name"],
+                "unit_price": r["effective_price"],
                 "quantity": r["quantity"],
                 "discount": r["discount"],
                 "subtotal": r["subtotal"],
@@ -254,12 +293,14 @@ class ReceiptService:
 
         # ── 9. Deduct stock per item ───────────────────────────────────────────
         for r in resolved:
+            variant_id = r["variant"].id if r["variant"] else None
             await self.inv_svc.deduct_stock(
                 product_id=r["product"].id,
                 quantity=r["quantity"],
                 actor_id=actor_id,
                 reference_id=receipt.id,
                 reason=f"POS sale — {receipt_number}",
+                variant_id=variant_id,
             )
 
         # ── 10. Create PaymentTransaction(s) ──────────────────────────────────
@@ -325,6 +366,7 @@ class ReceiptService:
                     actor_id=actor_id,
                     reference_id=receipt.id,
                     reason=reason,
+                    variant_id=item.variant_id,
                 )
 
         # ── Mark receipt as REFUNDED ───────────────────────────────────────────
@@ -351,6 +393,53 @@ class ReceiptService:
 
         full = await self.receipt_repo.get_with_detail(receipt.id)
         return _serialize_detail(full)
+
+    # ── Daily summary ──────────────────────────────────────────────────────────
+
+    async def daily_summary(self, date: Optional[datetime] = None) -> dict[str, Any]:
+        """
+        Sales summary for a given UTC date (default: today).
+        Returns: total_revenue, total_receipts, average_receipt_value,
+                 refund_count, payment_method_breakdown.
+        """
+        return await self.receipt_repo.daily_summary(date)
+
+    # ── CSV export ─────────────────────────────────────────────────────────────
+
+    async def export_csv(
+        self,
+        customer_id: Optional[uuid.UUID] = None,
+        payment_status: Optional[str] = None,
+        payment_method: Optional[str] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+    ) -> str:
+        """Return all matching receipts as a CSV string."""
+        rows, _ = await self.receipt_repo.list_receipts(
+            page=1,
+            page_size=10_000,
+            customer_id=customer_id,
+            payment_status=payment_status,
+            payment_method=payment_method,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "receipt_number", "customer_name", "final_amount",
+            "payment_method", "payment_status", "created_at",
+        ])
+        for r in rows:
+            writer.writerow([
+                r.receipt_number,
+                r.customer.name if r.customer else "",
+                str(r.final_amount),
+                r.payment_method,
+                r.payment_status,
+                r.created_at.isoformat(),
+            ])
+        return buf.getvalue()
 
     # ── Print-ready data ───────────────────────────────────────────────────────
 

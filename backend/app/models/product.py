@@ -107,10 +107,16 @@ class Product(BaseModel):
         back_populates="product",
         cascade="all, delete-orphan",
     )
-    # Inventory row (defined in inventory.py)
-    inventory: Mapped[Optional["Inventory"]] = relationship(  # type: ignore[name-defined]
+    # Inventory rows — one for base product + one per variant (defined in inventory.py)
+    inventories: Mapped[List["Inventory"]] = relationship(  # type: ignore[name-defined]
         "Inventory",
         back_populates="product",
-        uselist=False,
+        cascade="all, delete-orphan",
+        foreign_keys="[Inventory.product_id]",
+    )
+    # Variants (defined in variant.py)
+    variants: Mapped[List["ProductVariant"]] = relationship(  # type: ignore[name-defined]
+        "ProductVariant",
+        back_populates="product",
         cascade="all, delete-orphan",
     )

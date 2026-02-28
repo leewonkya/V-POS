@@ -28,6 +28,7 @@ from app.core.config import settings
 from app.core.security import hash_password
 from app.models.base import Base  # noqa: F401
 from app.models.customer import Customer  # noqa: F401
+from app.models.unit import Unit  # noqa: F401
 from app.models.user import Permission, RefreshToken, Role, User, role_permissions  # noqa: F401
 
 # ── Permission catalogue ──────────────────────────────────────────────────────
@@ -62,6 +63,9 @@ ALL_PERMISSIONS: list[dict] = [
     {"feature": "receipts", "action": "refund", "name": "receipts:refund", "description": "Process refunds"},
     # Reports
     {"feature": "reports", "action": "read", "name": "reports:read", "description": "View reports"},
+    # Units
+    {"feature": "units", "action": "read",  "name": "units:read",  "description": "View unit catalog"},
+    {"feature": "units", "action": "write", "name": "units:write", "description": "Create/update/delete units"},
 ]
 
 # Subset of permissions granted to STAFF
@@ -74,7 +78,19 @@ STAFF_PERMISSIONS: set[str] = {
     "inventory:read",
     "receipts:read",
     "receipts:write",
+    "units:read",
 }
+
+DEFAULT_UNITS: list[dict] = [
+    {"name": "PCS",   "description": "Piece — individual item"},
+    {"name": "KG",    "description": "Kilogram"},
+    {"name": "BOX",   "description": "Box"},
+    {"name": "LITER", "description": "Litre"},
+    {"name": "METER", "description": "Metre"},
+    {"name": "PACK",  "description": "Pack / packet"},
+    {"name": "DOZEN", "description": "Dozen (12 pieces)"},
+    {"name": "SET",   "description": "Set"},
+]
 
 
 # ── Seed logic ────────────────────────────────────────────────────────────────
@@ -160,12 +176,25 @@ async def seed() -> None:
             session.add(guest)
             await session.flush()
 
+            # ── Seed default units ─────────────────────────────────────────
+            for u_data in DEFAULT_UNITS:
+                unit = Unit(
+                    name=u_data["name"],
+                    description=u_data["description"],
+                    is_active=True,
+                    created_at=now,
+                    updated_at=now,
+                )
+                session.add(unit)
+            await session.flush()
+
         print("✅ Seed completed successfully!")
         print("   Role    : ADMIN")
         print("   Username: admin")
         print("   Email   : admin@minipos.com")
         print("   Password: 123456  ← please change after first login")
         print("   Guest   : Customer 'Guest' (phone: 0000000000) created for walk-in sales")
+        print("   Units   : PCS, KG, BOX, LITER, METER, PACK, DOZEN, SET")
 
     await engine.dispose()
 
